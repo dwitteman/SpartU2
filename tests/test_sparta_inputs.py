@@ -4,10 +4,13 @@ import re
 
 import pytest
 
-from sparta.setup import adapt_hold, hold_images, in_continue, in_run
+from sparta.setup import adapt_hold, flow_columns, flow_columns_text, hold_images, in_continue, in_run
 
 BOX = (0.005, 0.12, 0.0, 0.06)
 IO = dict(out_every=5000, avg_steps=2500, restart_every=10000)
+# end of every run: the restart, then a one-off dump of the final (adapted) grid
+FINAL = ["write_restart restart.*.sparta", "write_grid grid_final.sparta", "undump flow",
+         "dump gridfinal grid all 1 grid_final.*.dump id xlo ylo xhi yhi vol", "run 0", "undump gridfinal"]
 
 
 def commands(text):
@@ -38,7 +41,7 @@ def test_run_with_hold_orders_hold_adapt_then_averaging():
              r"dump flow grid all 5000", r"run 9999$"]
     idx = [index_of(c, p) for p in order]
     assert idx == sorted(idx)
-    assert c[-1] == "write_restart restart.*.sparta"  # after the hold and at the end
+    assert c[-len(FINAL):] == FINAL  # restart after the hold and at the end, then the final grid
     # total = hold + run_steps
     assert sum(int(m.group(1)) for x in c if (m := re.fullmatch(r"run (\d+)", x))) == 25000 + 10000
 
@@ -46,21 +49,38 @@ def test_run_with_hold_orders_hold_adapt_then_averaging():
 def test_run_without_hold_has_no_adaptation():
     c = commands(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, **IO))
     assert not any("adapt_grid" in x or "hold_n" in x for x in c)
-    assert [x for x in c if x.startswith("run ")] == ["run 1", "run 9999"]
+    assert [x for x in c if x.startswith("run ")] == ["run 1", "run 9999", "run 0"]
 
 
 def test_hold_without_adapt_just_runs():
     hold = adapt_hold({"sparta": {"hold_steps": 20000, "adapt": False}})
     c = commands(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, hold=hold, **IO))
     assert not any("adapt_grid" in x for x in c)
-    assert [x for x in c if x.startswith("run ")] == ["run 20000", "run 1", "run 9999"]
+    assert [x for x in c if x.startswith("run ")] == ["run 20000", "run 1", "run 9999", "run 0"]
 
 
 def test_continue_reads_restart_and_does_not_adapt():
     c = commands(in_continue("case.toml", "n2", 10000, **IO))
     assert c.index("read_restart restart.*.sparta balance rcb cell") < index_of(c, r"fix avg")
     assert not any("adapt_grid" in x for x in c)
-    assert c[-2:] == ["run ${target} upto", "write_restart restart.*.sparta"]
+    assert c[-len(FINAL) - 1:] == ["run ${target} upto"] + FINAL
+
+
+def test_flow_columns_match_the_dump_and_name_each_column():
+    for text in (in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, **IO),
+                 in_continue("case.toml", "n2", 10000, **IO)):
+        dump = next(x for x in commands(text) if x.startswith("dump flow grid"))
+        assert dump.split()[6:] == [c for c, *_ in flow_columns(None, "N2")]
+    assert [n for _, n, *_ in flow_columns(None, "N2")] == [
+        "id", "xc", "yc", "number_density", "mass_density", "axial_velocity", "radial_velocity",
+        "temperature", "su2_number_density", "su2_mean_free_path"]
+    # flow_columns.txt as sparta/to_paraview.sh reads it: first field -> second field
+    rows = [l.split() for l in flow_columns_text("case.toml", None, "N2").splitlines()
+            if l.strip() and not l.startswith("#")]
+    names = {r[0]: r[1] for r in rows}
+    assert names["id"] == "id"  # grid2paraview.py needs the id column under that name
+    assert (names["f_avg[1]"], names["f_avg[5]"], names["g_lambda"]) == \
+        ("number_density", "temperature", "su2_mean_free_path")
 
 
 def test_hold_images_settings():

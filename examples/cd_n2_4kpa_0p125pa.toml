@@ -51,16 +51,17 @@ breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane
 base_grid = [200, 100]
 cells_per_mfp = 3
 ppc_target = 20
-hold_steps = 450000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
-run_steps = 20000             # averaged run after the hold
+hold_steps = 440000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
+run_steps = 500000             # averaged run after the hold
 output_every = 20000          # flow dump interval; must divide hold_steps and run_steps
+average_steps = 20000
 restart_every = 50000         # restart file interval
-image_every = 20000           # image.<step>.ppm of log10 density during the hold (25 pictures)
+image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 fnum = "auto"
 timestep_s = "auto"
 # chamber pressure (sparta/README.md, "Chamber pressure and background gas"):
 chamber = "pump"                 # Bi et al.: diffuse chamber walls that remove a share of the hits
 pump_pres_pa = 0.125             #   target pressure (sets the share from the SU2 mass flow), or pump_fraction = 0.12
 # chamber = "reservoir"          # or: hold the chamber at a set background pressure and gas
-# background_pres_pa = 0.125
-# background_gas = { ar = 1.0 }  #   default: the beam gas (tracked separately as N2bg)
+ #background_pres_pa = 0.125
+ #background_gas = { n2 = 1.0 }  #   default: the beam gas (tracked separately as N2bg)

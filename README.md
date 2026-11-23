@@ -67,7 +67,7 @@ lib/common.py        shared helpers: TOML access, logging, mesh grading
 lib/su2_field.py     read an SU2 flow.vtu and interpolate it at any point
 lib/capillary.py     analytical capillary mass flow (Fanno / isothermal, laminar) and SU2 tube mass flow
 su2/                 SU2 stage: setup.py, geom/   -> su2/README.md
-sparta/              SPARTA stage: setup.py, grid.py, inflow.py, gas.py, data/   -> sparta/README.md
+sparta/              SPARTA stage: setup.py, grid.py, inflow.py, gas.py, data/, to_paraview.sh   -> sparta/README.md
 runs/<case>/su2/     generated run directories, one per case name
 runs/<case>/handoff/
 runs/<case>/sparta/
@@ -97,7 +97,7 @@ CASE=my_case.toml STAGES="su2_setup su2" NP=8 bash run_case.sh
 | `su2_refine` | the same from a coarser run's solution (`FROM=N`, `su2_coarse<N>/`), interpolated onto this mesh | |
 | `handoff` | `python handoff/handoff.py CASE` | `runs/<name>/handoff/`: `handoff.toml`, `inflow.sparta`, `report.txt`/`.png` |
 | `sparta_setup` | `python sparta/setup.py CASE` | `runs/<name>/sparta/`: grid, `in.sparta`, `in.continue`, `setup.log` |
-| `sparta` | `mpirun spa_mpi -in in.sparta` | `log.sparta`, `flow.<step>.dump`, `restart.<step>.sparta` |
+| `sparta` | `mpirun spa_mpi -in in.sparta` | `log.sparta`, `flow.<step>.dump`, `restart.<step>.sparta`, `grid_final.<step>.dump` |
 | `sparta_restart` | `mpirun spa_mpi -in in.continue` from the newest restart, up to `TARGET` | `log.<from>-<to>.sparta`, more dumps and restarts |
 
 Each line of the table is a single command, so a failed stage can be rerun by hand with

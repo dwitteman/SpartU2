@@ -6,7 +6,7 @@ import pytest
 
 from sparta import chamber as sc
 from sparta.gas import KB, load_gas
-from sparta.setup import in_continue, in_run
+from sparta.setup import flow_columns, in_continue, in_run
 
 N2 = load_gas("n2.species")
 BOX = (-0.01, 0.12, 0.0, 0.06)
@@ -96,3 +96,12 @@ def test_reservoir_inputs_with_a_second_species():
     assert "g_su2_nrho g_lambda f_avg[6]" in run and "f_avg[13]" in run and "f_avg[14]" not in run
     cont = in_continue("c", "n2", 10000, chamber=ch, species="N2", **IO)
     assert "fix             bg emit/face bg xhi yhi" in cont and "collide         vss gas gas.vss" in cont
+    # physical names for ParaView: the per-species columns follow, in the dump's order
+    cols = flow_columns(ch, "N2")
+    dump = next(l for l in run.splitlines() if l.startswith("dump            flow"))
+    assert dump.split()[6:] == [c for c, *_ in cols]
+    assert [(c, n) for c, n, *_ in cols[10:]] == [
+        ("f_avg[6]", "number_density_N2"), ("f_avg[7]", "axial_velocity_N2"),
+        ("f_avg[8]", "radial_velocity_N2"), ("f_avg[9]", "number_density_Ar"),
+        ("f_avg[10]", "axial_velocity_Ar"), ("f_avg[11]", "radial_velocity_Ar"),
+        ("f_avg[12]", "temperature_N2"), ("f_avg[13]", "temperature_Ar")]

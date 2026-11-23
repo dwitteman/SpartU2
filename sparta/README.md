@@ -44,6 +44,66 @@ cd runs/<name>/sparta && mpirun -np 18 spa_mpi -in in.sparta -screen none   # th
 ```
 
 SPARTA writes `log.sparta`, `flow.<step>.dump` and `restart.<step>.sparta` in the run directory.
+At the end of `in.sparta` (and of each `in.continue`) it also writes the grid as it stands at
+that point, including the refinement after the hold:
+
+- `grid_final.sparta`: the grid in `read_grid` format (from `write_grid`). The flow dumps are on
+  this grid, not on `grid.sparta`, which is the grid before adaptation.
+- `grid_final.<step>.dump`: one line per cell with `id xlo ylo xhi yhi vol`. These are the same
+  bounds as `grid.dump`, plus the flow volume. Plot it the same way as `grid.dump`.
+
+## View in ParaView
+
+```bash
+bash sparta/to_paraview.sh runs/<name>/sparta            # all flow.<step>.dump files
+bash sparta/to_paraview.sh runs/<name>/sparta flow.540000.dump   # or just some
+```
+
+This runs SPARTA's own converters (`tools/paraview/grid2paraview.py` and `surf2paraview.py`)
+with ParaView's `pvpython`. It writes `paraview/flow.pvd`, with one time step per dump, and
+`paraview/nozzle.pvd`, the wall outline. The converters need `paraview_grid.txt`, which setup
+writes, and `grid_final.sparta`. If `grid_final.sparta` is missing, for example in a run set up
+before it existed, the script recovers it from the newest restart file. It does this with a
+zero-step `spa_serial` run.
+
+- **Paths:** set `PVPYTHON`, `SPARTA_TOOLS` or `SPA_SERIAL` if the defaults aren't found. The
+  defaults are `pvpython` and the `tools/paraview` and `spa_serial` next to `$SPARTA`.
+- **Array names:** the arrays have physical names, taken from `flow_columns.txt`, which setup
+  writes next to the dumps:
+
+  | SPARTA column | ParaView array | units |
+  |---|---|---|
+  | `f_avg[1]` | `number_density` | 1/m³ |
+  | `f_avg[2]` | `mass_density` | kg/m³ |
+  | `f_avg[3]` | `axial_velocity` | m/s |
+  | `f_avg[4]` | `radial_velocity` | m/s |
+  | `f_avg[5]` | `temperature` (translational) | K |
+  | `g_su2_nrho` | `su2_number_density` | 1/m³ |
+  | `g_lambda` | `su2_mean_free_path` | m |
+
+  With a background gas, per-species columns follow (e.g. `number_density_N2`,
+  `temperature_Ar`). The two SU2 columns are 0 in cells that `adapt_grid` made. The renaming
+  happens in temporary copies; the dumps themselves keep SPARTA's names. A run set up before
+  `flow_columns.txt` existed keeps the `f_avg` names; rerun setup to get the file, but not while
+  SPARTA is running in that directory, since SPARTA reads `in.continue` as it goes.
+- **Pressure:** use a Calculator (Attribute Type: Cell Data) with
+  `number_density*1.380649e-23*temperature`. With the old `f_avg` names, quote them:
+  `"f_avg[1]"*1.380649e-23*"f_avg[5]"`. Without the quotes, ParaView reads `f_avg[1]` as element 1
+  of an array called `f_avg`.
+- **Mean of the dumps:** in a steady run, Temporal Statistics averages them. The chamber cells
+  hold only a few particles, so a single dump is noisy there.
+- **Full jet:** apply Reflect (Y Min) to show the whole jet rather than half of it.
+- **WSL, blank or one-line picture when coloured by a field:** if colouring by a field leaves only a
+  thin vertical line where the domain should be, ParaView is using Mesa's software renderer
+  (llvmpipe). That renderer draws cell data wrongly. Start ParaView on the GPU instead with
+  `GALLIUM_DRIVER=d3d12 paraview`; Help → About → OpenGL Renderer should then say `D3D12 (...)`.
+  Another option is to open the `.pvd` files in Windows ParaView via `\\wsl.localhost\...`.
+- **Log scale:** density spans about 1e19 to 6e23 /m³, so use a log scale. Cells inside the nozzle
+  body are 0, so set a custom range (e.g. 1e19 to 6e23), or use Threshold on `number_density` > 0
+  first.
+- **Zoom in:** the nozzle is a thin strip along the axis (r ≤ 6.5 mm of the 60 mm box), so zoom in
+  on it. The outline in `nozzle.pvd` extends a little past the box, because SPARTA clips it only
+  when it reads it.
 
 > **Check `setup.log` first.** The steady-state particle count and memory estimate (about
 > 200 B per particle) are printed there; request at least that much memory from PBS. The
@@ -184,6 +244,8 @@ for large chambers it is tens of thousands.
 | `<gas>.species`, `<gas>.vss` | copied from `sparta/data/` |
 | `gas.species`, `gas.vss` | with a background gas: the beam and background species together (a background species that is the beam gas gets its own ID, e.g. `N2bg`) |
 | `setup.log` | setup summary and warnings |
+| `paraview_grid.txt` | grid description for `grid2paraview.py` (box + `read_grid grid_final.sparta`), used by `to_paraview.sh` |
+| `flow_columns.txt` | what each `flow.<step>.dump` column is: SPARTA name, physical name, units and description; `to_paraview.sh` uses it to name the ParaView arrays |
 | `case.toml` | copy of the case file |
 
 ---
@@ -419,6 +481,7 @@ The `[case]`, `[geometry]` and `[gas]` sections are described in the
 | `inflow.py` | samples SU2 on the coupling plane, writes the `fix emit/face/file` table, Maxwellian fluxes (used by the handoff) |
 | `grid.py` | refinement (`build`), SPARTA cell IDs, `read_grid` file writer |
 | `surf.py` | nozzle wall + faceplate outline (`nozzle.surf`) when the plane is inside the nozzle |
+| `to_paraview.sh` | converts a run's flow dumps and nozzle outline to ParaView with SPARTA's `tools/paraview` scripts |
 | `chamber.py` | chamber end and outer wall: outflow, pumped walls (`surf_react global`) or background reservoir (`fix emit/face`); species files and per-species output for a background gas |
 | `gas.py` | reads `.species`/`.vss` files; VSS mean free path, viscosity and mean thermal speed |
 | `data/` | `he`, `ar`, `d2` and `n2` species and VSS files |

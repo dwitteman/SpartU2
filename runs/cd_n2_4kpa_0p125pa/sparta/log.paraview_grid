@@ -1,0 +1,25 @@
+SPARTA (24 Sep 2025)
+Running on 1 MPI task(s)
+# Written by sparta/to_paraview.sh: the grid from a restart file, no steps taken
+seed            12345
+read_restart    restart.550000.sparta
+WARNING: Restart file used different # of processors (../read_restart.cpp:534)
+  orthogonal box = (-0.035721 0 -0.5) to (0.12 0.06 0.5)
+  67109 grid cells
+  1882959 particles
+  324 surf lines
+  863 0 = cells overlapping surfs, overlap cells with unmarked corner pts
+  61493 4753 863 = cells outside/inside/overlapping surfs
+  863 = surf cells with 1,2,etc splits
+  0.0013588 1.63095e-06 = cell-wise and global flow volume
+  Grid cell custom attributes: lambda su2_nrho
+  CPU time = 0.521303 secs
+  read/surf2grid/rebalance/ghost/inout percent = 85.8689 7.60516 0 5.66215 0.863799
+surf_collide    wall diffuse 293.15 1.0
+surf_modify     all collide wall
+surf_collide    pump diffuse 293.15 1.0
+surf_react      pump global 0.0865179 0.0
+bound_modify    xhi yhi collide pump react pump
+write_grid      grid_final.sparta
+  grid cells = 67109
+  CPU time = 0.00731802 secs

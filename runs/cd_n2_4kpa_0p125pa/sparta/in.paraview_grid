@@ -1,0 +1,9 @@
+# Written by sparta/to_paraview.sh: the grid from a restart file, no steps taken
+seed            12345
+read_restart    restart.550000.sparta
+surf_collide    wall diffuse 293.15 1.0
+surf_modify     all collide wall
+surf_collide    pump diffuse 293.15 1.0
+surf_react      pump global 0.0865179 0.0
+bound_modify    xhi yhi collide pump react pump
+write_grid      grid_final.sparta
