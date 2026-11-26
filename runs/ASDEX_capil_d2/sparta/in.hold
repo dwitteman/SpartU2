@@ -1,0 +1,22 @@
+# Continue the transient hold from step 440000, with images, no averaging
+variable        target index 640000
+variable        seed index 23456
+seed            ${seed}
+
+read_restart    restart.440000.sparta balance rcb cell
+collide         vss gas d2.vss
+surf_collide    wall diffuse 300.15 1.0
+surf_modify     all collide wall
+fix             inflow emit/face/file gas xlo inflow.sparta XLO
+stats           2000
+stats_style     step cpu np nattempt ncoll
+fix             lb balance 4000 1.1 rcb part
+restart         50000 restart.*.sparta
+
+dump            img image all 2000 image.*.ppm type type pdiam 9.398e-05 &
+                size 1600 798 zoom 39.5932 box no 0.0 &
+                surf one 0.00251
+dump_modify     img pad 7 backcolor black
+
+run             ${target} upto
+write_restart   restart.*.sparta

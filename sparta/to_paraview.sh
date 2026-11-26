@@ -4,16 +4,29 @@
 #   bash sparta/to_paraview.sh runs/<name>/sparta [DUMP ...]
 #
 # Writes into runs/<name>/sparta/paraview/ (replacing what is there):
-#   flow.pvd + flow/     every flow.<step>.dump on the final (adapted) grid, one time step each
-#   nozzle.pvd + nozzle/ the nozzle wall and faceplate outline (when the run has nozzle.surf)
-# Open both in ParaView. Pass DUMP files (names in the run directory) to convert only those.
+#   flow.pvd + flow/             open this one: every flow.<step>.dump on the final (adapted) grid,
+#                                one time step each. Each cell has its own corners carrying its
+#                                values as point data (sparta/paraview_points.py), which ParaView
+#                                draws correctly with any OpenGL, including WSL's software renderer
+#   flow_cells.pvd + flow_cells/ grid2paraview.py's own output: the same values as cell data on
+#                                the grid with shared corners. Use it for contours (Cell Data to
+#                                Point Data first); it only draws correctly with GPU OpenGL
+#   flow_mean.pvd + flow_mean/   the mean of the dumps, from step MEAN_FROM on (default: all of
+#                                them), as one data set; flow_cells_mean.pvd is its cell-data version
+#   nozzle.pvd + nozzle/         the nozzle wall and faceplate outline (when the run has nozzle.surf)
+# Open flow.pvd, flow_mean.pvd and nozzle.pvd in ParaView. Pass DUMP files (names in the run
+# directory) to convert only those.
 #
-# Names: the arrays get physical names from flow_columns.txt, which sparta/setup.py writes next
-# to the dumps: number_density [1/m3], mass_density [kg/m3], axial_velocity and radial_velocity
-# [m/s], temperature [K], su2_number_density, su2_mean_free_path (per-species columns follow
-# with a background gas). grid2paraview.py names each array after its dump column, so the
-# ITEM: CELLS header is rewritten in temporary copies of the dumps; the dumps are not changed.
-# Without flow_columns.txt (a run set up before it existed) SPARTA's names stay (f_avg[1] ...).
+# Arrays (sparta/paraview_dumps.py, on temporary copies of the dumps; the dumps are not changed):
+# physical names from flow_columns.txt, which sparta/setup.py writes next to the dumps
+# (number_density [1/m3], mass_density [kg/m3], axial_velocity, radial_velocity [m/s],
+# temperature [K], ...), plus pressure [Pa] = n k T and mach_number from the translational
+# temperature. The mean pools the dumps as one long averaging window: velocities are
+# mass-weighted, and temperatures are taken about the pooled mean velocity, which corrects the
+# low reading of a single dump in cells with few independent particles. Every dump counts
+# equally, so set MEAN_FROM to leave out dumps that average a different number of steps or come
+# before the flow settled. Without flow_columns.txt (a run set up before it existed) SPARTA's
+# names stay (f_avg[1] ...), and there is no pressure, Mach number or mean.
 #
 # The grid: grid2paraview.py needs the grid the dumps are on, in read_grid format. Runs set up
 # by sparta/setup.py write it as grid_final.sparta at the end of in.sparta / in.continue. If it
@@ -25,9 +38,11 @@
 #   SPARTA_TOOLS   SPARTA's tools/paraview directory [found from the SPARTA binary]
 #   SPA_SERIAL     serial SPARTA, for the grid recovery [spa_serial next to $SPARTA, or on PATH]
 #   SPARTA         as in run_case.sh [spa_mpi]
+#   MEAN_FROM      first step in flow_mean [the first dump converted]
 set -euo pipefail
 
 [[ $# -ge 1 && -d $1 ]] || { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUN=$(cd "$1" && pwd)
 shift
 DUMPS=("$@")
@@ -77,46 +92,35 @@ fi
 # ---- convert -------------------------------------------------------------------------------
 # the converters take a bare output name (no directory), so they run inside paraview/
 mkdir -p paraview
-rm -rf paraview/flow paraview/flow.pvd paraview/nozzle paraview/nozzle.pvd
+rm -rf paraview/flow paraview/flow.pvd paraview/flow_cells paraview/flow_cells.pvd \
+       paraview/flow_mean paraview/flow_mean.pvd paraview/flow_cells_mean paraview/flow_cells_mean.pvd \
+       paraview/nozzle paraview/nozzle.pvd
 sed "s|^read_grid .*|read_grid       $RUN/grid_final.sparta|" paraview_grid.txt > paraview/grid.txt
 
-# physical names: copies of the dumps with the ITEM: CELLS header renamed by flow_columns.txt
-# (first field = SPARTA column, second = name; columns it doesn't list keep their names)
-RENAME_AWK='
-BEGIN {
-    while ((getline line < map) > 0) {
-        if (line ~ /^[ \t]*#/ || line ~ /^[ \t]*$/) continue
-        split(line, f)
-        name[f[1]] = f[2]
-    }
-    close(map)
-}
-!done && /^ITEM: CELLS/ {
-    out = "ITEM: CELLS"
-    for (i = 3; i <= NF; i++) out = out " " (($i in name) ? name[$i] : $i)
-    print out
-    done = 1
-    next
-}
-{ print }'
+# copies of the dumps with physical names, pressure and Mach number, and their mean
 src=()
+mean=
 if [[ -f flow_columns.txt ]]; then
     tmp=$(mktemp -d "$RUN/paraview/.dumps.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
-    for f in "${DUMPS[@]}"; do
-        awk -v map=flow_columns.txt "$RENAME_AWK" "$f" > "$tmp/$(basename "$f")"
-        src+=("$tmp/$(basename "$f")")
-    done
-    echo "arrays: $(sed -n '/^ITEM: CELLS /{s/^ITEM: CELLS //p;q;}' "${src[0]}")"
+    "$PVPYTHON" "$HERE/paraview_dumps.py" "$RUN" "$tmp" ${MEAN_FROM:+--mean-from "$MEAN_FROM"} "${DUMPS[@]}"
+    for f in "${DUMPS[@]}"; do src+=("$tmp/$(basename "$f")"); done
+    [[ ! -f $tmp/flow_mean.dump ]] || mean=$tmp/flow_mean.dump
 else
-    echo "note: no flow_columns.txt (run set up before it existed): the arrays keep SPARTA's" \
-         "names (f_avg[1] ...); rerun sparta/setup.py, when SPARTA isn't running here, for physical names"
+    echo "note: no flow_columns.txt (run set up before it existed): the arrays keep SPARTA's names" \
+         "(f_avg[1] ...) and there is no pressure, Mach number or mean; rerun sparta/setup.py," \
+         "when SPARTA isn't running here, to get them"
     for f in "${DUMPS[@]}"; do src+=("$(readlink -f "$f")"); done
 fi
 
 echo "converting ${#DUMPS[@]} flow dump(s) with $SPARTA_TOOLS/grid2paraview.py"
-(cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/grid2paraview.py" grid.txt flow -r "${src[@]}")
+(cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/grid2paraview.py" grid.txt flow_cells -r "${src[@]}")
+[[ -z $mean ]] || (cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/grid2paraview.py" grid.txt flow_cells_mean -r "$mean")
+echo "copying each cell's values to its own corners (point data) for display"
+(cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells.pvd flow)
+[[ -z $mean ]] || (cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells_mean.pvd flow_mean)
 if [[ -f nozzle.surf ]]; then
     (cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/surf2paraview.py" "$RUN/nozzle.surf" nozzle > /dev/null)
 fi
-echo "wrote $RUN/paraview/flow.pvd$([[ -f nozzle.surf ]] && echo " and nozzle.pvd" || true)"
+echo "wrote $RUN/paraview/: open flow.pvd$([[ -n $mean ]] && echo ", flow_mean.pvd" || true)" \
+     "$([[ -f nozzle.surf ]] && echo "and nozzle.pvd" || true) (flow_cells*.pvd: cell data, for contours)"

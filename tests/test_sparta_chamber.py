@@ -92,16 +92,19 @@ def test_reservoir_inputs_with_a_second_species():
     assert "collide         vss gas gas.vss" in run
     assert "boundary        o ao p" in run
     # per-species columns after the existing ones
-    assert "flow.*.dump columns after g_lambda: nrho_N2 u_N2 v_N2 nrho_Ar u_Ar v_Ar T_N2 T_Ar" in run
-    assert "g_su2_nrho g_lambda f_avg[6]" in run and "f_avg[13]" in run and "f_avg[14]" not in run
+    assert ("flow.*.dump columns after g_lambda: nrho_N2 u_N2 v_N2 w_N2 nrho_Ar u_Ar v_Ar w_Ar "
+            "T_N2 T_Ar") in run
+    assert "compute         gs grid all species nrho u v w" in run
+    assert "g_su2_nrho g_lambda f_avg[7]" in run and "f_avg[16]" in run and "f_avg[17]" not in run
     cont = in_continue("c", "n2", 10000, chamber=ch, species="N2", **IO)
     assert "fix             bg emit/face bg xhi yhi" in cont and "collide         vss gas gas.vss" in cont
     # physical names for ParaView: the per-species columns follow, in the dump's order
     cols = flow_columns(ch, "N2")
     dump = next(l for l in run.splitlines() if l.startswith("dump            flow"))
     assert dump.split()[6:] == [c for c, *_ in cols]
-    assert [(c, n) for c, n, *_ in cols[10:]] == [
-        ("f_avg[6]", "number_density_N2"), ("f_avg[7]", "axial_velocity_N2"),
-        ("f_avg[8]", "radial_velocity_N2"), ("f_avg[9]", "number_density_Ar"),
-        ("f_avg[10]", "axial_velocity_Ar"), ("f_avg[11]", "radial_velocity_Ar"),
-        ("f_avg[12]", "temperature_N2"), ("f_avg[13]", "temperature_Ar")]
+    assert [(c, n) for c, n, *_ in cols[11:]] == [
+        ("f_avg[7]", "number_density_N2"), ("f_avg[8]", "axial_velocity_N2"),
+        ("f_avg[9]", "radial_velocity_N2"), ("f_avg[10]", "azimuthal_velocity_N2"),
+        ("f_avg[11]", "number_density_Ar"), ("f_avg[12]", "axial_velocity_Ar"),
+        ("f_avg[13]", "radial_velocity_Ar"), ("f_avg[14]", "azimuthal_velocity_Ar"),
+        ("f_avg[15]", "temperature_N2"), ("f_avg[16]", "temperature_Ar")]

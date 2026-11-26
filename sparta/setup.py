@@ -404,7 +404,8 @@ uncompute       img
 
 
 # The columns of flow.<step>.dump: (SPARTA column, name in ParaView, units, description).
-# f_avg[1-5] are compute g (nrho massrho u v) then compute th (temp), in that order (_averaging).
+# f_avg[1-6] are, in this order (_averaging): compute g nrho massrho u v, compute th temp, then
+# compute g w. w comes last so that runs set up before it existed keep f_avg[1-5].
 _FLOW_COLUMNS = [
     ("id", "id", "-", "SPARTA cell ID"),
     ("xc", "xc", "m", "cell centre, axial (x = 0 at the nozzle exit)"),
@@ -414,6 +415,9 @@ _FLOW_COLUMNS = [
     ("f_avg[3]", "axial_velocity", "m/s", "mass-averaged x velocity"),
     ("f_avg[4]", "radial_velocity", "m/s", "mass-averaged y (radial) velocity"),
     ("f_avg[5]", "temperature", "K", "translational temperature, about the mean velocity"),
+    ("f_avg[6]", "azimuthal_velocity", "m/s",
+     "mass-averaged z (azimuthal) velocity: 0 on average without swirl; to_paraview.sh needs it "
+     "to pool the dump temperatures exactly"),
     ("g_su2_nrho", "su2_number_density", "1/m3",
      "SU2 number density the grid was sized with (with the chamber gas); 0 in cells adapt_grid made"),
     ("g_lambda", "su2_mean_free_path", "m",
@@ -423,6 +427,7 @@ _FLOW_COLUMNS = [
 _SPECIES_COLUMNS = {"nrho": ("number_density", "1/m3", "number density"),
                     "u": ("axial_velocity", "m/s", "mass-averaged x velocity"),
                     "v": ("radial_velocity", "m/s", "mass-averaged y (radial) velocity"),
+                    "w": ("azimuthal_velocity", "m/s", "mass-averaged z (azimuthal) velocity"),
                     "T": ("temperature", "K", "translational temperature")}
 
 
@@ -431,11 +436,12 @@ def flow_columns(chamber=None, species=None) -> list:
     Both the dump command and flow_columns.txt (the names sparta/to_paraview.sh gives the
     columns in ParaView) come from this list."""
     cols = list(_FLOW_COLUMNS)
+    first = 1 + sum(c.startswith("f_avg[") for c, *_ in _FLOW_COLUMNS)  # per-species f_avg follow
     _, _, labels = schamber.species_columns(chamber, species)
     for i, label in enumerate(labels):
         q, sid = label.split("_", 1)
         name, unit, what = _SPECIES_COLUMNS[q]
-        cols.append((f"f_avg[{6 + i}]", f"{name}_{sid}", unit, f"{what} of {sid}"))
+        cols.append((f"f_avg[{first + i}]", f"{name}_{sid}", unit, f"{what} of {sid}"))
     return cols
 
 
@@ -450,15 +456,15 @@ def flow_columns_text(case_name, chamber=None, species=None) -> str:
 
 
 def _averaging(out_every, avg_steps, chamber=None, species=None) -> str:
-    """Time-averaged flow field and its dump. With several species, per-species n, u, v and T
+    """Time-averaged flow field and its dump. With several species, per-species n, u, v, w and T
     follow the existing columns."""
     computes, refs, labels = schamber.species_columns(chamber, species)
     cols = " ".join(c for c, *_ in flow_columns(chamber, species))
     note = ("# flow.*.dump columns after g_lambda: " + " ".join(labels) + "\n") if labels else ""
     return f"""\
-compute         g grid all gas nrho massrho u v
+compute         g grid all gas nrho massrho u v w
 compute         th thermal/grid all gas temp
-{computes}{note}fix             avg ave/grid all 1 {avg_steps} {out_every} c_g[*] c_th[*]{refs}
+{computes}{note}fix             avg ave/grid all 1 {avg_steps} {out_every} c_g[1] c_g[2] c_g[3] c_g[4] c_th[1] c_g[5]{refs}
 dump            flow grid all {out_every} flow.*.dump {cols}
 """
 

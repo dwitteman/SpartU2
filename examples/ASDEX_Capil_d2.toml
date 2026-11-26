@@ -44,19 +44,25 @@ n_radial_ext = 200            # cells from the lip to the chamber radius, cluste
 # Lip-line cell along the chamber: 1 um at the lip, 5 um (the tube's uniform radial spacing)
 # from 10 mm on. Without it the 1 um row reaches aspect ratio ~2600 at the outlet; much past
 # 5 um leaves a size jump across the lip line, since the cells below it are at most 5 um.
-lip_relax_x = [0.02, 0.1, 1.0]           # stations, fractions of the chamber length
-lip_relax_cell_um = [1.0, 5.0, 5.0]      # radial cell at the lip line at each station
-iterations = 25000
+lip_relax_x = [0.02, 0.1, 0.25, 0.5, 1.0]           # stations, fractions of the chamber length
+lip_relax_cell_um = [1.0, 5.0, 5.0, 15.0, 25.0]      # radial cell at the lip line at each station
+iterations = 500000
 
 [sparta]
 # DSMC domain: from the coupling plane to the end of the chamber, axis to chamber radius.
-x_couple_D = 4                # coupling plane, throat diameters downstream of the exit ("auto": from Kn_GLL)
-# breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
+x_couple_D = "auto"                # coupling plane, throat diameters downstream of the exit ("auto": from Kn_GLL)
+breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
 base_grid = [200, 100]        # level-1 cells (x, r); refined 2x2 per level from the SU2 field
+hold_steps = 440000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
+run_steps = 500000             # averaged run after the hold
+output_every = 20000          # flow dump interval; must divide hold_steps and run_steps
+average_steps = 20000
+restart_every = 50000         # restart file interval
+image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 cells_per_mfp = 3             # refine until cell size <= local mean free path / this
 ppc_target = 20               # particles per refined cell used to choose fnum
 fnum = "auto"                 # or a number; auto = from ppc_target
 timestep_s = "auto"           # or a number; auto = min(0.2 tau_coll, 0.5 cell transit)
 # hold_steps = 400000         # transient hold before averaging (~ one box transit, see setup.log)
-# chamber = "pump"            # chamber end and outer wall as pumped walls (sparta/README.md)
-# pump_pres_pa = 0.1          #   target chamber pressure
+#chamber = "pump"            # chamber end and outer wall as pumped walls (sparta/README.md)
+#pump_pres_pa = 0.1          #   target chamber pressure

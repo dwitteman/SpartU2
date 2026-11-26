@@ -57,14 +57,28 @@ that point, including the refinement after the hold:
 ```bash
 bash sparta/to_paraview.sh runs/<name>/sparta            # all flow.<step>.dump files
 bash sparta/to_paraview.sh runs/<name>/sparta flow.540000.dump   # or just some
+MEAN_FROM=620000 bash sparta/to_paraview.sh runs/<name>/sparta   # mean from step 620000 on
 ```
 
 This runs SPARTA's own converters (`tools/paraview/grid2paraview.py` and `surf2paraview.py`)
-with ParaView's `pvpython`. It writes `paraview/flow.pvd`, with one time step per dump, and
-`paraview/nozzle.pvd`, the wall outline. The converters need `paraview_grid.txt`, which setup
-writes, and `grid_final.sparta`. If `grid_final.sparta` is missing, for example in a run set up
-before it existed, the script recovers it from the newest restart file. It does this with a
-zero-step `spa_serial` run.
+with ParaView's `pvpython`, and writes into `paraview/`:
+
+| File | What it is |
+|---|---|
+| `flow.pvd` | **open this one** for the dumps, one time step each. Each cell has its own four corners, and its values are copied onto them as point data (`sparta/paraview_points.py`). The colours are exactly the cell values, with no smoothing between cells, and ParaView draws it correctly with any OpenGL, including WSL's software renderer. |
+| `flow_mean.pvd` | **and this one** for the mean of the dumps, as one data set. It is labelled with the last step it includes; see "Mean of the dumps" below. |
+| `flow_cells.pvd`, `flow_cells_mean.pvd` | `grid2paraview.py`'s own output: the same values as cell data, on the grid with shared corners. Use these for contours. They only draw correctly with GPU OpenGL (see WSL below). |
+| `nozzle.pvd` | the nozzle wall and faceplate outline |
+
+To look at a run: File → Open → `flow_mean.pvd` (or `flow.pvd`) and `nozzle.pvd` → Apply.
+Then pick an array in the colouring list on the toolbar. For `number_density`, in the Color Map
+Editor tick "Use Log Scale When Mapping Data To Colors", and use "Rescale to Custom Range" with,
+say, 1e19 to 6e23 (cells inside the nozzle body are 0, which a log scale can't show). In
+`flow.pvd`, use the time controls to step through the dumps.
+
+The converters need `paraview_grid.txt`, which setup writes, and `grid_final.sparta`. If
+`grid_final.sparta` is missing, for example in a run set up before it existed, the script
+recovers it from the newest restart file. It does this with a zero-step `spa_serial` run.
 
 - **Paths:** set `PVPYTHON`, `SPARTA_TOOLS` or `SPA_SERIAL` if the defaults aren't found. The
   defaults are `pvpython` and the `tools/paraview` and `spa_serial` next to `$SPARTA`.
@@ -78,26 +92,59 @@ zero-step `spa_serial` run.
   | `f_avg[3]` | `axial_velocity` | m/s |
   | `f_avg[4]` | `radial_velocity` | m/s |
   | `f_avg[5]` | `temperature` (translational) | K |
+  | `f_avg[6]` | `azimuthal_velocity` (runs set up after it was added; 0 on average without swirl) | m/s |
   | `g_su2_nrho` | `su2_number_density` | 1/m³ |
   | `g_lambda` | `su2_mean_free_path` | m |
+  | (added) | `pressure`: n k T, from the translational temperature | Pa |
+  | (added) | `mach_number`: √(u² + v²) / √(γkT/m) | – |
 
   With a background gas, per-species columns follow (e.g. `number_density_N2`,
-  `temperature_Ar`). The two SU2 columns are 0 in cells that `adapt_grid` made. The renaming
-  happens in temporary copies; the dumps themselves keep SPARTA's names. A run set up before
-  `flow_columns.txt` existed keeps the `f_avg` names; rerun setup to get the file, but not while
+  `temperature_Ar`). The two SU2 columns are 0 in cells that `adapt_grid` made. The renaming,
+  and the added columns, are done in temporary copies (`sparta/paraview_dumps.py`); the dumps
+  themselves keep SPARTA's names. A run set up before `flow_columns.txt` existed keeps the
+  `f_avg` names, with no added columns and no mean. Rerun setup to get the file, but not while
   SPARTA is running in that directory, since SPARTA reads `in.continue` as it goes.
-- **Pressure:** use a Calculator (Attribute Type: Cell Data) with
-  `number_density*1.380649e-23*temperature`. With the old `f_avg` names, quote them:
-  `"f_avg[1]"*1.380649e-23*"f_avg[5]"`. Without the quotes, ParaView reads `f_avg[1]` as element 1
-  of an array called `f_avg`.
-- **Mean of the dumps:** in a steady run, Temporal Statistics averages them. The chamber cells
-  hold only a few particles, so a single dump is noisy there.
+- **Mach number:** γ = (5 + rotational dof) / (3 + rotational dof) from the species file: 1.4 for
+  N2, with vibration left out. With a background gas it is weighted by mole fraction, and m is
+  `mass_density / number_density`. It uses the translational temperature, as SU2's does in
+  equilibrium. In the far plume, where rotation freezes, it comes out higher than a Mach number from
+  the overall temperature would. Downstream on the axis the gas is jet and chamber molecules
+  mixed, so the temperature there is high and the Mach number low.
+- **Mean of the dumps (`flow_mean.pvd`):** this is the mean of the dumps taken as one long
+  averaging window, which is what `fix ave/grid` would give over all their steps. Densities are
+  plain means, and velocities are mass-weighted. Temperature, and so pressure and Mach number,
+  are taken about the pooled mean velocity. That matters: a dump's temperature is taken about that
+  window's own mean velocity, so it reads low where a cell sees few independent particles in the
+  window. Near the axis, where SPARTA's radial weighting clones particles, it reads very low. In
+  `cd_n2_4kpa_0p125pa`, a plain average of the dumps (which is what Temporal Statistics gives)
+  shows about 288 K in the chamber and 138 K on the axis downstream, against 296 K and 262 K
+  pooled.
+  - **Older dumps:** pooling needs each dump's azimuthal mean velocity (`f_avg[6]`). For dumps
+    from before it was added, its spread between dumps is taken equal to the radial one, which
+    holds near the axis by symmetry.
+  - **MEAN_FROM:** every dump counts equally. Use `MEAN_FROM=<step>` to leave out dumps that
+    average a different number of steps, or that come before the flow settled.
+  - **Single dumps:** a few cells in a single dump see only copies of one particle. Their
+    temperature is near 0, so their Mach number is huge (up to 1e5), and the colour range needs
+    setting by hand. The mean has no such cells.
 - **Full jet:** apply Reflect (Y Min) to show the whole jet rather than half of it.
-- **WSL, blank or one-line picture when coloured by a field:** if colouring by a field leaves only a
-  thin vertical line where the domain should be, ParaView is using Mesa's software renderer
-  (llvmpipe). That renderer draws cell data wrongly. Start ParaView on the GPU instead with
-  `GALLIUM_DRIVER=d3d12 paraview`; Help → About → OpenGL Renderer should then say `D3D12 (...)`.
-  Another option is to open the `.pvd` files in Windows ParaView via `\\wsl.localhost\...`.
+- **Contours:** `flow.pvd` holds one value per cell, so there is nothing for Contour to cross
+  inside a cell, and it draws no lines. Open `flow_cells_mean.pvd` (or `flow_cells.pvd`), hide
+  it, and apply Cell Data to Point Data (which averages neighbouring cells) and then Contour, for
+  example `mach_number` = 1.
+- **WSL, why there are two files:** under WSL, Linux ParaView draws with Mesa's software renderer
+  (llvmpipe). With ParaView 6.0.1 and Mesa 26, that renderer draws *cell* data wrongly: colouring
+  `flow_cells.pvd` by a field leaves only a thin vertical line. Point data is fine, hence
+  `flow.pvd`. The other ways round it:
+  - **Windows ParaView:** it uses the native GPU driver and draws both files correctly. Open
+    `\\wsl.localhost\Ubuntu\home\<user>\...\runs\<name>\sparta\paraview\flow.pvd`.
+  - **Scripted images (`pvpython`, `pvbatch`):** `GALLIUM_DRIVER=d3d12` renders on the GPU,
+    and cell data is correct.
+  - **Not the Linux GUI on the GPU:** `GALLIUM_DRIVER=d3d12 paraview` aborts at startup with
+    `LLVM ERROR: ... registered more than once` from Intel's WSL shader compiler (`libigc.so`).
+    Preloading `libigc.so` gets past that, but then Windows removes the D3D12 device and every
+    OpenGL call fails with `GL_OUT_OF_MEMORY`. Other Mesa settings (softpipe, 128-bit llvmpipe
+    vectors, an older GL version) don't fix the cell drawing either.
 - **Log scale:** density spans about 1e19 to 6e23 /m³, so use a log scale. Cells inside the nozzle
   body are 0, so set a custom range (e.g. 1e19 to 6e23), or use Threshold on `number_density` > 0
   first.
@@ -482,6 +529,8 @@ The `[case]`, `[geometry]` and `[gas]` sections are described in the
 | `grid.py` | refinement (`build`), SPARTA cell IDs, `read_grid` file writer |
 | `surf.py` | nozzle wall + faceplate outline (`nozzle.surf`) when the plane is inside the nozzle |
 | `to_paraview.sh` | converts a run's flow dumps and nozzle outline to ParaView with SPARTA's `tools/paraview` scripts |
+| `paraview_dumps.py` | (`pvpython`) used by `to_paraview.sh`: physical names, pressure and Mach number in copies of the dumps, and their pooled mean |
+| `paraview_points.py` | (`pvpython`) used by `to_paraview.sh`: per-cell corners carrying the cell values as point data, so the flow draws correctly with software OpenGL |
 | `chamber.py` | chamber end and outer wall: outflow, pumped walls (`surf_react global`) or background reservoir (`fix emit/face`); species files and per-species output for a background gas |
 | `gas.py` | reads `.species`/`.vss` files; VSS mean free path, viscosity and mean thermal speed |
 | `data/` | `he`, `ar`, `d2` and `n2` species and VSS files |

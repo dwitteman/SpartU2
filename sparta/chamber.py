@@ -171,14 +171,14 @@ def fill_cmds(ch) -> str:
 
 
 def species_columns(ch, species):
-    """Extra averaged columns with several species: per species n, u, v, then T; and labels."""
+    """Extra averaged columns with several species: per species n, u, v, w, then T; and labels."""
     if not multi(ch):
         return "", "", []
     ids = species_ids(ch, species)
     ns = len(ids)
-    computes = ("compute         gs grid all species nrho u v\n"
+    computes = ("compute         gs grid all species nrho u v w\n"
                 "compute         ts thermal/grid all species temp\n")
-    labels = [f"{q}_{sid}" for sid in ids for q in ("nrho", "u", "v")] + [f"T_{sid}" for sid in ids]
+    labels = [f"{q}_{sid}" for sid in ids for q in ("nrho", "u", "v", "w")] + [f"T_{sid}" for sid in ids]
     return computes, " c_gs[*] c_ts[*]", labels
 
 

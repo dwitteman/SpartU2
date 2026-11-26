@@ -73,14 +73,18 @@ def test_flow_columns_match_the_dump_and_name_each_column():
         assert dump.split()[6:] == [c for c, *_ in flow_columns(None, "N2")]
     assert [n for _, n, *_ in flow_columns(None, "N2")] == [
         "id", "xc", "yc", "number_density", "mass_density", "axial_velocity", "radial_velocity",
-        "temperature", "su2_number_density", "su2_mean_free_path"]
+        "temperature", "azimuthal_velocity", "su2_number_density", "su2_mean_free_path"]
+    # w comes after the temperature, so f_avg[1-5] mean what they did before it was added
+    text = in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, **IO)
+    assert "compute g grid all gas nrho massrho u v w" in commands(text)
+    assert any(x.endswith("c_g[1] c_g[2] c_g[3] c_g[4] c_th[1] c_g[5]") for x in commands(text))
     # flow_columns.txt as sparta/to_paraview.sh reads it: first field -> second field
     rows = [l.split() for l in flow_columns_text("case.toml", None, "N2").splitlines()
             if l.strip() and not l.startswith("#")]
     names = {r[0]: r[1] for r in rows}
     assert names["id"] == "id"  # grid2paraview.py needs the id column under that name
-    assert (names["f_avg[1]"], names["f_avg[5]"], names["g_lambda"]) == \
-        ("number_density", "temperature", "su2_mean_free_path")
+    assert (names["f_avg[1]"], names["f_avg[5]"], names["f_avg[6]"], names["g_lambda"]) == \
+        ("number_density", "temperature", "azimuthal_velocity", "su2_mean_free_path")
 
 
 def test_hold_images_settings():
