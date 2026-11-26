@@ -24,3 +24,10 @@ runs/**/mesh.su2
 runs/**/surface_flow.csv
 runs/**/history.csv
 runs/**/*_back/
+
+# ParaView conversions and final-grid dumps (regenerate with sparta/to_paraview.sh)
+runs/**/paraview/
+runs/**/*.vtu
+runs/**/*.pvtu
+runs/**/*.pvd
+runs/**/grid_final.*
