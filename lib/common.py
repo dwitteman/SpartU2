@@ -44,6 +44,17 @@ def get(case: dict, section: str, key: str, default=_MISSING):
         return default
 
 
+def get_first(case: dict, sections, key: str, default=_MISSING):
+    """case[s][key] for the first section s in `sections` that has the key. For keys that moved
+    between sections (e.g. back_pres_pa from [su2] to [gas]): the new home first, then the old."""
+    for s in sections:
+        if key in case.get(s, {}):
+            return case[s][key]
+    if default is _MISSING:
+        die(f"missing [{sections[0]}] {key} in case file")
+    return default
+
+
 def fmt(x) -> str:
     """Compact number formatting for generated input files (like printf %.10g)."""
     return f"{x:.10g}" if isinstance(x, float) else str(x)

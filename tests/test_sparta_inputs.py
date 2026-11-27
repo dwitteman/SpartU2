@@ -24,7 +24,7 @@ def index_of(cmds, pattern):
 
 def test_adapt_hold_defaults_and_checks():
     h = adapt_hold({"sparta": {"hold_steps": 25000, "ppc_target": 20}})
-    assert h == dict(steps=25000, adapt=True, window=1000, refine=80.0, coarsen=20.0)
+    assert h == dict(steps=25000, adapt=True, window=1000, refine=80.0, coarsen=20.0, adapt_steps=0, cycles=4)
     assert adapt_hold({"sparta": {}})["steps"] == 0
     with pytest.raises(SystemExit, match="divide hold_steps"):
         adapt_hold({"sparta": {"hold_steps": 25000, "adapt_window": 3000}})
@@ -137,3 +137,30 @@ def test_images_only_during_the_hold():
     no_adapt["images"] = hold["images"]
     c = commands(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, hold=no_adapt, **IO))
     assert index_of(c, r"run 20000$") < index_of(c, r"undump img$") < index_of(c, r"run 1$")
+
+
+def test_adaptation_cycles_after_the_hold():
+    hold = adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 20000, "adapt_cycles": 4}})
+    c = commands(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, hold=hold, **IO))
+    adapts = [i for i, x in enumerate(c) if x.startswith("adapt_grid")]
+    assert len(adapts) == 4
+    # the hold runs on its own, then each cycle: 4000 steps, 1000 averaged, adapt, rebalance
+    assert c[index_of(c, r"run ") ] == "run 25000"
+    cycle = ["run 4000", "compute hold_n grid all gas n", "fix hold_n ave/grid all 1 1000 1000 c_hold_n[1]",
+             "run 1000", "adapt_grid all refine coarsen value f_hold_n 80 20 combine sum", "unfix hold_n",
+             "uncompute hold_n", "balance_grid rcb part"]
+    for a in adapts:
+        assert c[a - 4:a + 4] == cycle
+    # one restart after the last adaptation, before the averaged run; total = hold + adapt + run
+    assert c[adapts[-1] + 4] == "write_restart restart.*.sparta"
+    runs = [int(x.split()[1]) for x in c if re.match(r"run \d+$", x)]
+    assert sum(runs) == 25000 + 20000 + 10000
+
+
+def test_adaptation_cycle_checks():
+    with pytest.raises(SystemExit, match="divide adapt_steps"):
+        adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 20000, "adapt_cycles": 3}})
+    with pytest.raises(SystemExit, match="adapt_window"):
+        adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 2000, "adapt_cycles": 4}})  # cycle 500 < window
+    with pytest.raises(SystemExit, match="adapt = true"):
+        adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 20000, "adapt": False}})

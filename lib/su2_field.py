@@ -136,20 +136,24 @@ class Su2Field:
         self._near = NearestNDInterpolator(xy, np.column_stack([nodes[k] for k in ("rho", "T", "u", "v")]))
 
     def r_top(self, x) -> np.ndarray:
-        """Largest radius inside the domain at each x (nan outside the domain's x range)."""
+        """Upper edge of the gas next to the axis at each x (nan outside the domain's x range):
+        the first boundary above the axis, i.e. the nozzle or capillary wall for x < 0 (also
+        when an inserted nozzle has chamber gas beside it) and the chamber height after."""
         x = np.atleast_1d(np.asarray(x, float))
         if self._edges is None:
             return np.where((x >= self.xy[:, 0].min()) & (x <= self.xy[:, 0].max()), self.xy[:, 1].max(), np.nan)
         a, b = self.xy[self._edges[:, 0]], self.xy[self._edges[:, 1]]
+        lo, hi = np.minimum(a[:, 0], b[:, 0]), np.maximum(a[:, 0], b[:, 0])
+        flat = hi > lo  # radial edges (faceplate, exit face, inlet, outlet) have no crossing radius
+        eps = 1e-9 * max(float(self.xy[:, 1].max()), 1e-30)
         out = np.full(len(x), np.nan)
         for i in range(0, len(x), 512):
             xi = x[i:i + 512, None]
-            lo, hi = np.minimum(a[:, 0], b[:, 0]), np.maximum(a[:, 0], b[:, 0])
-            span = (xi >= lo) & (xi <= hi)
+            span = flat & (xi >= lo) & (xi <= hi)
             with np.errstate(divide="ignore", invalid="ignore"):
-                t = np.where(hi > lo, (xi - a[:, 0]) / (b[:, 0] - a[:, 0]), 0.0)
-            r = np.where(hi > lo, a[:, 1] + t * (b[:, 1] - a[:, 1]), np.maximum(a[:, 1], b[:, 1]))
-            r = np.where(span, r, -np.inf).max(axis=1)
+                t = np.where(flat, (xi - a[:, 0]) / (b[:, 0] - a[:, 0]), 0.0)
+            r = a[:, 1] + t * (b[:, 1] - a[:, 1])
+            r = np.where(span & (r > eps), r, np.inf).min(axis=1)  # skip the axis (r = 0)
             out[i:i + 512] = np.where(np.isfinite(r), r, np.nan)
         return out
 

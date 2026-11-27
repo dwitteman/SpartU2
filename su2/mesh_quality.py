@@ -107,9 +107,15 @@ def analyse(path):
     regions = [("all", np.ones(len(quads), bool))]
     if tip is not None:
         x0, r0 = tip
-        regions += [(f"nozzle (x < {x0 * 1e3:g} mm)", x < x0),
+        # an inserted nozzle has chamber cells beside it (x < x0, outside the body); the
+        # nozzle region is the gas inside it, below the largest wall radius
+        r_wall = pts[np.unique(marks["wall"].ravel()), 1].max()
+        around = (x < x0) & (r > r_wall)
+        regions += [(f"nozzle (x < {x0 * 1e3:g} mm)", (x < x0) & ~around),
                     ("chamber, r < lip (jet core)", (x >= x0) & (r < r0)),
                     ("chamber, r > lip", (x >= x0) & (r >= r0))]
+        if around.any():
+            regions.append(("chamber around the nozzle", around))
 
     out = [f"Mesh quality: {path}",
            f"{len(quads)} quadrilaterals, {len(pts)} nodes"

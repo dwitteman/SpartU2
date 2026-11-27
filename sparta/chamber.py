@@ -6,9 +6,12 @@
                pump_fraction of the molecules hitting them, as in Bi et al.; the chamber pressure
                settles where the pumped rate equals the jet's inflow. pump_pres_pa instead sets
                the fraction from that balance: f = N_in / (n cbar/4 A).
-  "reservoir"  both faces stay open and inject still background gas (background_gas, mole
-               fractions) at background_pres_pa and background_temp_K: an open boundary to an
-               infinite reservoir, which holds the chamber at that pressure and composition.
+  "reservoir"  both faces stay open and inject still background gas at [gas] back_pres_pa (the
+               SU2 outlet pressure too) and background_temp_K (default [su2] wall_temp_K):
+               an open boundary to an infinite reservoir, which holds the chamber at that
+               pressure and composition. [gas] background_gas is a species file
+               ("ar.species") or mole fractions ({ ar = 3, n2 = 1 }); default the beam gas.
+               (Older case files: [sparta] background_pres_pa / _temp_K / _gas, still read.)
 
 pump and reservoir start the chamber filled at the target state (fill = false to start empty).
 A background species that is the beam gas gets its own SPARTA ID (e.g. N2bg), so beam and
@@ -17,7 +20,7 @@ its own mixture "beam" and the flow dumps get per-species columns.
 """
 import math
 
-from lib.common import die, get
+from lib.common import die, get, get_first
 from sparta.gas import DATA, KB, load_gas
 
 MODES = ("outflow", "pump", "reservoir")
@@ -36,6 +39,20 @@ def _species_rows(stem, new_id=None):
             r = [new_id] + r[1:]
         out.append(" ".join(r))
     return out
+
+
+def background_composition(spec, beam) -> dict:
+    """{species file stem: mole fraction} of the chamber gas. spec: None (the beam gas), a
+    species file or stem ("ar.species", "ar"), or a table of mole fractions ({ ar = 3, n2 = 1 })."""
+    if spec is None:
+        return {beam.species.lower(): 1.0}
+    if isinstance(spec, str):
+        return {spec.lower().removesuffix(".species"): 1.0}
+    comp = {k.lower().removesuffix(".species"): float(v) for k, v in dict(spec).items()}
+    if not comp or sum(comp.values()) <= 0 or any(v < 0 for v in comp.values()):
+        die("background_gas must be a species file (e.g. \"ar.species\") or positive mole fractions, "
+            "e.g. { ar = 1.0 }")
+    return comp
 
 
 def pumped_area(box) -> float:
@@ -83,15 +100,16 @@ def chamber_model(case, gas, mdot, box) -> dict:
             ch["fill"] = dict(mix="fill", species=[(gas.species, 1.0)], n=P / (KB * T), T=T)
         return ch
 
-    # reservoir
-    P = float(get(case, "sparta", "background_pres_pa"))
-    T = float(get(case, "sparta", "background_temp_K", T_wall))
+    # reservoir: the chamber gas is shared with SU2 in [gas] (back_pres_pa, background_gas,
+    # background_temp_K); the older [sparta] background_* keys still work and take precedence
+    P = float(get_first(case, ("sparta", "gas"), "background_pres_pa", None)
+              or get_first(case, ("gas", "su2"), "back_pres_pa", 0.0))
+    T = float(get_first(case, ("sparta", "gas"), "background_temp_K", T_wall))
     if P <= 0 or T <= 0:
-        die("sparta.background_pres_pa and background_temp_K must be positive")
-    comp = get(case, "sparta", "background_gas", {gas.species.lower(): 1.0})
+        die("the reservoir needs a positive chamber pressure ([gas] back_pres_pa) and temperature "
+            "([gas] background_temp_K, default [su2] wall_temp_K)")
+    comp = background_composition(get_first(case, ("sparta", "gas"), "background_gas", None), gas)
     total = sum(comp.values())
-    if not comp or total <= 0 or any(v < 0 for v in comp.values()):
-        die("sparta.background_gas must give positive mole fractions, e.g. { ar = 1.0 }")
     bg = []
     for stem, frac in comp.items():
         g = load_gas(f"{stem.lower()}.species")

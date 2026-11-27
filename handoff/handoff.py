@@ -4,21 +4,27 @@
 Usage: python handoff/handoff.py CASE.toml [--runs RUNS_DIR] [--su2 FLOW.vtu]
 
 Reads the SU2 solution (RUNS/<name>/su2/flow.vtu by default) and writes RUNS/<name>/handoff/:
-  handoff.toml   coupling plane, Kn_GLL there, mass flows, the SU2 file used (read by sparta/setup.py)
-  inflow.sparta  SU2 n, v, T on the plane, for SPARTA's fix emit/face/file
+  handoff.toml   coupling surface, Kn_GLL there, mass flows, the SU2 file used (read by sparta/setup.py)
+  inflow.sparta  plane coupling: SU2 n, v, T on the plane, for SPARTA's fix emit/face/file
+  arc.csv        arc coupling: SU2 n, v, T on each line of the arc, for fix emit/surf
   kn_profile.csv x [m], x/D and the breakdown module's Kn along x, to plot or check by hand
   report.txt     sanity-check report: Kn along the jet and across the plane, mass flows, checks
   report.png     the same as plots (skipped if matplotlib is missing)
 
-The coupling plane comes from [sparta] x_couple_D:
-  "auto" (default)  couple_margin_D throat diameters (default 1) upstream of the first point
-                    where the breakdown module's Kn exceeds kn_breakdown, inside the nozzle or
-                    capillary if that is where it happens (the DSMC domain then includes the
-                    rest of the nozzle, with walls);
-  a number          forces the plane there, in throat diameters from the nozzle exit (negative
-                    inside the nozzle); refused if it is past the breakdown point.
-The module is [sparta] breakdown_module (handoff.breakdown_gll: axis only; handoff.breakdown_2d:
-Boyd's full Kn_GLL over each plane); its options go in a [breakdown] section.
+Settings go in [handoff] (older case files: [sparta]); [handoff] coupling picks the surface:
+  "plane" (default)  the plane x = x_c, from x_couple_D:
+      "auto" (default)  couple_margin_D throat diameters (default 1) upstream of the first point
+                        where the breakdown module's Kn exceeds breakdown_thresh_kn, inside the
+                        nozzle or capillary if that is where it happens (the DSMC domain then
+                        includes the rest of the nozzle, with walls);
+      a number          forces the plane there, in throat diameters from the nozzle exit
+                        (negative inside the nozzle); refused if it is past the breakdown point.
+  "arc"              the contour Kn_GLL = arc_kn_factor (default 1) x breakdown_thresh_kn from
+                     the axis to the nozzle lip (handoff/arc.py); the DSMC domain is everything
+                     outside it, the gas around an inserted nozzle included.
+The plane's module is breakdown_module (handoff.breakdown_gll: axis only; handoff.breakdown_2d:
+Boyd's full Kn_GLL over each plane); its options go in a [breakdown] section. The threshold
+breakdown_thresh_kn (older name: kn_breakdown) defaults to the module's KN_BREAKDOWN.
 """
 import argparse
 import importlib
@@ -31,8 +37,10 @@ if __package__ in (None, ""):  # allow `python handoff/handoff.py` as well as `-
     # replace (not prepend to) the script's folder, or this file would shadow the handoff package
     sys.path[0] = str(Path(__file__).resolve().parents[1])
 
+from handoff import arc as harc
+from handoff import breakdown_2d as b2d
 from handoff import report
-from lib.common import die, get, load_case, log
+from lib.common import die, get, get_first, load_case, log
 from lib.su2_field import Su2Field
 from sparta import inflow
 from sparta.gas import load_gas
@@ -41,6 +49,16 @@ from sparta.gas import load_gas
 # with these names works, so different versions can sit side by side in handoff/.
 DEFAULT_BREAKDOWN = "handoff.breakdown_gll"
 BREAKDOWN_API = ("KN_BREAKDOWN", "knudsen_profile", "kn_at", "first_breakdown")
+
+
+def hopt(case, key, default=None):
+    """A handoff setting: [handoff] key, or (older case files) [sparta] key."""
+    return get_first(case, ("handoff", "sparta"), key, default)
+
+
+def threshold(case, module):
+    """Kn_GLL threshold: [handoff] breakdown_thresh_kn, or [sparta] kn_breakdown, or the module's."""
+    return float(hopt(case, "breakdown_thresh_kn", None) or hopt(case, "kn_breakdown", module.KN_BREAKDOWN))
 
 
 def load_breakdown(name: str):
@@ -105,30 +123,57 @@ def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
     field = Su2Field(vtu)  # whole domain: nozzle/capillary (x < 0) and chamber
 
     # ---- breakdown profile and the coupling plane -------------------------------
-    module = get(case, "sparta", "breakdown_module", DEFAULT_BREAKDOWN)
+    module = hopt(case, "breakdown_module", DEFAULT_BREAKDOWN)
     bd = load_breakdown(module)
-    thr = get(case, "sparta", "kn_breakdown", bd.KN_BREAKDOWN)
+    thr = threshold(case, bd)
     opts = case.get("breakdown", {})
     try:
         xa, kn = bd.knudsen_profile(field, gas, **opts)
     except TypeError as e:
         die(f"[breakdown] options {opts} don't fit {module}: {e}")
     x_break = bd.first_breakdown(xa, kn, thr)
-    mode = get(case, "sparta", "x_couple_D", "auto")
-    margin = get(case, "sparta", "couple_margin_D", 1.0)
-    x_c = choose_plane(mode, D, x_break, margin, Lx, x_min=float(field.xy[:, 0].min()))
-    r_wall = float(min(Rext, field.r_top([x_c])[0]))  # edge of the flow on the plane
-    kn_c = bd.kn_at(xa, kn, x_c)
-
-    # ---- SU2 state on the plane ------------------------------------------------
-    plane = inflow.sample_plane(field, gas, x_c, inflow.plane_radii(field, x_c, r_wall))
-    flows = inflow.plane_summary(plane, gas.mass)
-
+    coupling = hopt(case, "coupling", "plane")
+    if coupling not in ("plane", "arc"):
+        die(f'handoff.coupling = {coupling!r}: use "plane" or "arc"')
+    margin = float(hopt(case, "couple_margin_D", 1.0))
     out = Path(runs_dir) / name / "handoff"
     out.mkdir(parents=True, exist_ok=True)
-    inflow.write_inflow(out / "inflow.sparta", plane, rot=gas.rotdof > 0, vib=gas.vibdof > 0,
-                        header=f"Generated by handoff/handoff.py from {case_path.name} ({vtu})\n"
-                               f"SU2 state on x = {x_c:.10g} m: nrho [1/m3], v [m/s], T [K]")
+    src = f"Generated by handoff/handoff.py from {case_path.name} ({vtu})"
+
+    if coupling == "arc":
+        # ---- arc along the Kn_GLL contour, from the axis to the lip ---------------
+        R_exit = float(field.r_top([-1e-12 * max(D, 1e-30)])[0])
+        kn_nodes, _ = b2d.kn_field(field, gas)
+        kn_factor = float(hopt(case, "arc_kn_factor", 1.0))
+        arc = harc.build_arc(field, kn_nodes, thr, R_exit, Lx, Rext, kn_factor,
+                             float(hopt(case, "arc_axis_deg", 3.0)))
+        seg = harc.segment_states(field, gas, arc["pts"])
+        flows = harc.arc_flows(seg, gas.mass)
+        harc.write_arc(out / "arc.csv", seg, header=f"{src}\nSU2 state at the middle of each arc line, from "
+                       f"the axis to the lip: nrho [1/m3], u, v, un (into the DSMC side) [m/s], T [K], rho [kg/m3]")
+        mode, x_c = "arc", float(arc["pts"][0, 0])  # x_c: where the arc crosses the axis
+        kn_seg = field.interpolate(kn_nodes, seg["mid"])
+        extra = (f'arc_file = "arc.csv"\n'
+                 f"arc_lines = {len(seg['x1'])}\n"
+                 f"r_exit_m = {R_exit:.10g}\n"
+                 f"kn_arc_max = {float(np.nanmax(kn_seg)):.6g}   # largest node Kn_GLL interpolated on the arc\n")
+        plane = inflow.sample_plane(field, gas, x_c, inflow.plane_radii(field, x_c, Rext))  # report only
+        u_max = float(np.max(np.hypot(seg["u"], seg["v"])))
+    else:
+        # ---- plane x = x_c --------------------------------------------------------
+        mode = hopt(case, "x_couple_D", "auto")
+        x_c = choose_plane(mode, D, x_break, margin, Lx, x_min=float(field.xy[:, 0].min()))
+        r_wall = float(min(Rext, field.r_top([x_c])[0]))  # edge of the flow on the plane
+        plane = inflow.sample_plane(field, gas, x_c, inflow.plane_radii(field, x_c, r_wall))
+        flows = inflow.plane_summary(plane, gas.mass)
+        inflow.write_inflow(out / "inflow.sparta", plane, rot=gas.rotdof > 0, vib=gas.vibdof > 0,
+                            header=f"{src}\nSU2 state on x = {x_c:.10g} m: nrho [1/m3], v [m/s], T [K]")
+        mode = "auto" if mode == "auto" else "forced"
+        extra = f"r_wall_m = {r_wall:.10g}      # radius of the flow on the plane (nozzle wall, or chamber height)\n"
+        u_max = float(plane["u"].max())
+        arc = None
+    kn_c = bd.kn_at(xa, kn, x_c)
+
     np.savetxt(out / "kn_profile.csv", np.column_stack([xa, xa / D, kn]), delimiter=",",
                header="x_m,x_D,kn", comments="", fmt="%.6g")
     xb = "" if x_break is None else f"x_breakdown_m = {x_break:.10g}\n"
@@ -136,30 +181,36 @@ def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
         f"# Written by handoff/handoff.py from {case_path.name}; read by sparta/setup.py\n"
         f"[handoff]\n"
         f'su2_vtu = "{vtu}"\n'
-        f'mode = "{"auto" if mode == "auto" else "forced"}"\n'
-        f"x_couple_m = {x_c:.10g}\n"
+        f'coupling = "{coupling}"\n'
+        f'mode = "{mode}"\n'
+        f"x_couple_m = {x_c:.10g}{'     # where the arc meets the axis' if arc else ''}\n"
         f"x_couple_D = {x_c / D:.6g}\n"
-        f"r_wall_m = {r_wall:.10g}      # radius of the flow on the plane (nozzle wall, or chamber height)\n"
+        f"{extra}"
         f"kn_at_plane = {kn_c:.6g}\n"
         f"kn_threshold = {thr:g}\n"
         f"{xb}"
-        f"mdot_net = {flows['mdot_net']:.6g}       # kg/s through the plane (SU2)\n"
+        f"mdot_net = {flows['mdot_net']:.6g}       # kg/s through the {coupling} (SU2)\n"
         f"mdot_inward = {flows['mdot_inward']:.6g}    # kg/s emitted by SPARTA (one-sided flux)\n"
-        f"u_max = {float(plane['u'].max()):.6g}\n")
+        f"u_max = {u_max:.6g}\n")
 
     log(f"{module}: Kn first exceeds {thr} at "
         + (f"x = {x_break / D:.3g} D" + (" (inside the nozzle)" if x_break < 0 else "")
            if x_break is not None else "no point in the SU2 domain"))
-    log(f"coupling plane ({'auto' if mode == 'auto' else 'forced'}): x = {x_c * 1e3:.4g} mm = "
-        f"{x_c / D:.3g} D" + (f" (inside the nozzle, wall radius {r_wall * 1e3:.4g} mm)" if x_c < 0 else "")
-        + f", Kn there {kn_c:.3g}")
-    log(f"inflow: {len(plane['r'])} points; SU2 net mass flow {flows['mdot_net']:.4g} kg/s, "
-        f"emitted (one-sided) {flows['mdot_inward']:.4g} kg/s")
+    if arc:
+        log(f"coupling arc: Kn_GLL = {arc['level']:g} contour ({kn_factor:g} x threshold {thr}), "
+            f"{len(seg['x1'])} lines from x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D on the axis to the lip")
+        log(f"arc: SU2 net mass flow {flows['mdot_net']:.4g} kg/s, emitted (one-sided) {flows['mdot_inward']:.4g} kg/s")
+    else:
+        log(f"coupling plane ({mode}): x = {x_c * 1e3:.4g} mm = "
+            f"{x_c / D:.3g} D" + (f" (inside the nozzle, wall radius {r_wall * 1e3:.4g} mm)" if x_c < 0 else "")
+            + f", Kn there {kn_c:.3g}")
+        log(f"inflow: {len(plane['r'])} points; SU2 net mass flow {flows['mdot_net']:.4g} kg/s, "
+            f"emitted (one-sided) {flows['mdot_inward']:.4g} kg/s")
 
     # ---- sanity-check report ---------------------------------------------------
     info = dict(case=name, gas=gas.species, vtu=vtu, module=module, thr=thr, opts=opts,
-                mode="auto" if mode == "auto" else "forced", D=D, x_c=x_c, x_break=x_break,
-                profile=(xa, kn))
+                mode=mode, D=D, x_c=x_c, x_break=x_break, profile=(xa, kn),
+                arc=None if arc is None else dict(pts=arc["pts"], seg=seg, level=arc["level"]))
     txt = report.write(out, field, gas, info, plane, flows,
                        opts.get("mass_fraction", report.b2d.MASS_FRACTION))
     flagged = [l.strip() for l in txt.splitlines() if l.strip().startswith("[!!]")]

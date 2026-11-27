@@ -344,15 +344,30 @@ keys above now fix:
 - **size jump 1.69 at x ≈ −18 mm**, mid-way along the diverging section, where its two blocks
   (each coarsest at that end) meet. A 10 µm `exit_cell_um` makes their end sizes match.
 
+### Inserted nozzle
+
+With `[geometry] noz_depth_mm` (and `noz_diam_mm`, the body's outer diameter) the nozzle sticks
+into the chamber instead of ending in a faceplate that fills the plane x = 0, so the backplane
+is far enough back not to shape the plume:
+- **Blocks:** chamber block B splits at the outer radius R_o into B1 (lip to R_o,
+  `n_radial_lip` cells graded from the lip) and B2 (R_o to the chamber radius, starting at B1's
+  last cell size). Block C fills the chamber around the body, from the exit plane back to the
+  backplane at x = −`noz_depth_mm`, with `n_axial_back` axial cells clustered at the exit
+  (`exit_cell_um`) and B2's radial cells.
+- **Markers:** the exit face (x = 0, lip to R_o), the outer wall (r = R_o) and the backplane
+  are all `faceplate`; the chamber top runs back to the backplane as `outlet`.
+- **Lengths:** `chamb_length_cm` still runs from the exit to the outlet, so the domain is
+  `noz_depth_mm` longer. `mesh_quality.txt` reports the region around the nozzle separately.
+
 ### Boundary conditions
 
 | Marker | SU2 condition | Value |
 |---|---|---|
 | `inlet` | total conditions (plenum) | `plen_pres_pa`, `plen_temp_K`, flow along +x |
 | `wall` | isothermal no-slip | `wall_temp_K` |
-| `faceplate` | isothermal wall, or symmetry/slip if `faceplate = "sym"` | `wall_temp_K` |
+| `faceplate` | isothermal wall, or symmetry/slip if `faceplate = "sym"`; with an inserted nozzle also its exit face, outer wall and the backplane | `wall_temp_K` |
 | `axis` | symmetry | |
-| `outlet` | static pressure | `back_pres_pa` |
+| `outlet` | static pressure | `[gas] back_pres_pa` (older case files: `[su2]`) |
 
 The domain starts filled with gas at rest at `back_pres_pa` and `wall_temp_K`.
 
@@ -389,8 +404,15 @@ CFL 1, and lets the CFL adapt up to 100.
 ## Case file: `[su2]`
 
 ```toml
+[gas]
+back_pres_pa = 0.1             # outlet static pressure, and the initial pressure; shared with SPARTA's
+                               # reservoir chamber (older case files: in [su2], still read)
+
+[geometry]
+# noz_diam_mm = 4              # inserted nozzle: outer diameter of the body; optional
+# noz_depth_mm = 30            # inserted nozzle: how far it sticks out of the backplane (x = -depth); optional
+
 [su2]
-back_pres_pa = 0.1             # outlet static pressure, and the initial pressure
 wall_temp_K = 300.15           # tube wall / faceplate temperature, and the initial temperature
 faceplate = "wall"             # "wall" (isothermal) or "sym" (slip); optional, default "wall"
 first_cell_um = 1.0            # first cell size at wall, exit plane and lip
@@ -398,6 +420,8 @@ first_cell_um = 1.0            # first cell size at wall, exit plane and lip
 n_radial_tube = 40             # cells across the tube radius
 n_axial_tube = 800             # cells along the tube
 n_axial_ext = 300              # cells from the exit plane to the outlet
+# n_radial_lip = 40            # inserted nozzle: cells across the exit face (lip to outer radius); default 40
+# n_axial_back = 60            # inserted nozzle: cells along the outer wall, exit to backplane; default 60
 n_radial_ext = 200             # cells from the lip to the outer radius
 # lip_relax_x = [0.02, 0.1, 0.3, 1.0]           # cd_nozzle: coarsen the lip-line cell downstream; optional
 # lip_relax_cell_um = [1.0, 10.0, 50.0, 100.0]  # radial cell at the lip line at each station

@@ -120,3 +120,26 @@ def test_capillary_takes_the_chamber_options_too(tmp_path):
     ax = np.sort(pts[np.unique(marks["axis"].ravel()), 0])
     k = np.argmin(np.abs(ax))
     assert ax[k + 1] - ax[k] == pytest.approx(10e-6, rel=1e-3)  # exit_cell_um on the chamber side
+
+
+def test_inserted_nozzle_adds_the_chamber_around_it(tmp_path):
+    """noz_diam_mm / noz_depth_mm: the body sticks 2 mm out of the backplane; its exit face,
+    outer wall and the backplane are the faceplate marker; the chamber top runs back to it."""
+    c = {"geometry": dict(noz_type="capillary", throat_diam_mm=0.4, throat_length_mm=5,
+                          chamb_length_cm=1, chamb_height_cm=0.5, noz_diam_mm=2.0, noz_depth_mm=2.0),
+         "su2": dict(first_cell_um=1.0, exit_cell_um=10.0, n_radial_tube=10, n_axial_tube=40,
+                     n_axial_ext=30, n_radial_ext=20, n_radial_lip=8, n_axial_back=12)}
+    pts, quads, marks = build(tmp_path, c)
+    assert len(quads) == 10 * 40 + 10 * 30 + 8 * 30 + 20 * 30 + 20 * 12
+    face = pts[np.unique(marks["faceplate"].ravel())]
+    assert face[:, 0].min() == pytest.approx(-2e-3) and face[:, 1].min() == pytest.approx(0.2e-3)
+    on_lip = np.isclose(face[:, 0], 0) & (face[:, 1] <= 1e-3 + 1e-12)
+    assert on_lip.sum() == 9  # the exit face, lip to outer radius
+    out = pts[np.unique(marks["outlet"].ravel())]
+    assert out[:, 0].min() == pytest.approx(-2e-3)  # the top runs back to the backplane
+    p = pts[quads]
+    area = 0.5 * (p[..., 0] * np.roll(p[..., 1], -1, 1) - np.roll(p[..., 0], -1, 1) * p[..., 1]).sum(1)
+    assert (area > 0).all()  # every block wound the same way
+    with pytest.raises(SystemExit, match="noz_diam_mm"):
+        mesh.outer_body({"geometry": dict(noz_depth_mm=2.0, chamb_height_cm=0.5)}, 2e-4)
+    assert mesh.outer_body({"geometry": dict(chamb_height_cm=0.5)}, 2e-4) == (None, 0.0)

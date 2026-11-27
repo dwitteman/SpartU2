@@ -1,0 +1,34 @@
+--- a/src/modify.cpp	2026-11-27 15:21:15.418605743 +1100
++++ b/src/modify.cpp	2026-11-27 15:21:15.419320856 +1100
+@@ -50,6 +50,7 @@
+   list_update_custom = NULL;
+   list_gas_react = NULL;
+   list_surf_react = NULL;
++  list_custom_surf_changed = NULL;
+   list_timeflag = NULL;
+ 
+   ncompute = maxcompute = 0;
+@@ -85,6 +86,7 @@
+   delete [] list_update_custom;
+   delete [] list_gas_react;
+   delete [] list_surf_react;
++  delete [] list_custom_surf_changed;
+   delete [] list_timeflag;
+ }
+ 
+@@ -591,6 +593,7 @@
+   delete [] list_update_custom;
+   delete [] list_gas_react;
+   delete [] list_surf_react;
++  delete [] list_custom_surf_changed;
+ 
+   n_pergrid = n_update_custom = n_gas_react = n_surf_react = 0;
+   n_custom_surf_changed = 0;
+@@ -607,6 +610,7 @@
+   list_update_custom = new int[n_update_custom];
+   list_gas_react = new int[n_gas_react];
+   list_surf_react = new int[n_surf_react];
++  list_custom_surf_changed = new int[n_custom_surf_changed];
+ 
+   n_pergrid = n_update_custom = n_gas_react = n_surf_react = 0;
+ 

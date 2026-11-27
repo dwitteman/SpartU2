@@ -75,3 +75,69 @@ def solid_test(x_w, r_w):
         x, y = np.asarray(x, float), np.asarray(y, float)
         return (x >= x_w[0]) & (x < 0) & (y > np.interp(x, x_w, r_w))
     return inside
+
+
+# ---- arc coupling: one closed body = the SU2 region inside the arc + the nozzle ------------------
+WALL, ARC = 1, 2  # surface types in body.surf
+ARC_CUSTOM = (("nrho", 0), ("vstream", 3), ("temp", 0))  # custom per-line columns (read_surf ... custom)
+
+
+def arc_body(arc, R_exit, x_back, box, R_o=None):
+    """Closed outline of everything SPARTA must not simulate when coupling along an arc: the
+    SU2 region inside the arc, the inside of the nozzle and the nozzle body. Returns
+    (pts, types, custom): points (x, y), and per line (pts[i] -> pts[i+1]) its type (ARC or WALL)
+    and custom values (nrho, vx, vy, vz, T; zero on walls).
+
+    arc: handoff.arc.read_arc() rows, from the axis to the lip corner (0, R_exit). The outline
+    goes clockwise around the body, so SPARTA's outward normals (z x (p2 - p1), to the left)
+    point into the gas:
+
+        lip corner (0, R_exit) -> arc, back to the axis -> below the axis (clipped) -> out past
+        the backplane (clipped) -> up to the body's outer radius R_o (or above the chamber for a
+        flat faceplate, clipped) -> along the outer wall to x = 0 -> down the lip face/faceplate.
+    """
+    xlo, xhi, ylo, yhi = box
+    pad = 0.02 * max(xhi - xlo, yhi - ylo)
+    x = np.concatenate([arc["x1"], arc["x2"][-1:]])
+    r = np.concatenate([arc["r1"], arc["r2"][-1:]])
+    if abs(x[-1]) > 1e-12 or abs(r[-1] - R_exit) > 1e-9 * R_exit or abs(r[0]) > 1e-12:
+        die("the arc must run from the axis to the lip corner (0, R_exit): rerun handoff/handoff.py")
+    R_top = R_o if R_o else yhi + pad
+    pts = [(float(a), float(b)) for a, b in zip(x[::-1], r[::-1])]  # lip corner ... axis point
+    pts += [(float(x[0]), ylo - pad), (x_back - pad, ylo - pad), (x_back - pad, R_top), (0.0, R_top)]
+    n_arc = len(arc["x1"])
+    vals = np.column_stack([arc["nrho"], arc["u"], arc["v"], np.zeros(n_arc), arc["T"]])[::-1]
+    types = [ARC] * n_arc + [WALL] * (len(pts) - n_arc)
+    custom = np.vstack([vals, np.zeros((len(pts) - n_arc, 5))])
+    return pts, types, custom
+
+
+def write_typed_surf(path, pts, types, custom, header=""):
+    """Write a closed 2D outline with a type and custom values per line (read_surf ... type custom)."""
+    n = len(pts)
+    lines = [f"# {h}" for h in header.splitlines()] + [
+        "", f"{n} points", f"{n} lines", "", "Points", ""]
+    lines += [f"{i + 1} {x:.12g} {y:.12g}" for i, (x, y) in enumerate(pts)]
+    lines += ["", "Lines", ""]
+    lines += [f"{i + 1} {types[i]} {i + 1} {(i + 1) % n + 1} " + " ".join(f"{v:.8g}" for v in custom[i])
+              for i in range(n)]
+    Path(path).write_text("\n".join(lines) + "\n")
+
+
+def polygon_test(pts):
+    """f(x, y) -> True inside the closed polygon pts (even-odd rule)."""
+    P = np.asarray(pts, float)
+    a, b = P, np.roll(P, -1, axis=0)
+
+    def inside(x, y):
+        x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+        px, py = x.ravel()[:, None], y.ravel()[:, None]
+        out = np.zeros(px.shape[0], bool)
+        for i in range(0, len(px), 4096):
+            X, Y = px[i:i + 4096], py[i:i + 4096]
+            straddle = (a[None, :, 1] > Y) != (b[None, :, 1] > Y)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                xc = a[None, :, 0] + (Y - a[None, :, 1]) * (b[None, :, 0] - a[None, :, 0]) / (b[None, :, 1] - a[None, :, 1])
+            out[i:i + 4096] = (straddle & (X < xc)).sum(axis=1) % 2 == 1
+        return out.reshape(x.shape)
+    return inside

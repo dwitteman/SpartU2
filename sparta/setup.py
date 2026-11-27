@@ -31,7 +31,9 @@ from lib.su2_field import Su2Field
 from sparta import chamber as schamber
 from sparta import grid as sgrid
 from sparta import surf as ssurf
+from handoff.arc import read_arc
 from sparta.gas import DATA, load_gas
+from su2.mesh import outer_body
 
 
 def _auto(case, key, default="auto"):
@@ -61,24 +63,44 @@ def setup(case_path, runs_dir="runs") -> Path:
         die(f"handoff coupling plane x = {x_c*1e3:.3g} mm is past the chamber: rerun handoff/handoff.py")
 
     vtu = Path(ho["su2_vtu"])
-    inflow_file = Path(runs_dir) / name / "handoff" / "inflow.sparta"
+    arc_mode = ho.get("coupling", "plane") == "arc"
+    hdir = Path(runs_dir) / name / "handoff"
+    inflow_file = hdir / ("arc.csv" if arc_mode else "inflow.sparta")
     if not vtu.is_file() or not inflow_file.is_file():
         die(f"{vtu} or {inflow_file} is missing: rerun handoff/handoff.py")
 
     gas = load_gas(get(case, "gas", "species_file"))
-    ch = schamber.chamber_model(case, gas, ho["mdot_net"], (x_c, Lx, 0.0, Rext))
+    T_wall = float(get(case, "su2", "wall_temp_K"))
     log(f"reading SU2 solution {vtu}")
     field = Su2Field(vtu)  # whole SU2 domain: the nozzle wall comes from its outline
-    box = (x_c, Lx, 0.0, Rext)
 
     # nozzle walls inside the box: the solid region gets no refinement and no particles
     walls = None
     solid = lambda x, y: np.zeros(np.shape(x), bool)
-    if x_c < 0:
-        x_w, r_w = ssurf.wall_profile(field, x_c)
-        walls = dict(T=float(get(case, "su2", "wall_temp_K")), pts=ssurf.outline(x_w, r_w, box),
-                     r_plane=float(r_w[0]), r_exit=float(r_w[-1]), n_wall=len(x_w) - 1)
-        solid = ssurf.solid_test(x_w, r_w)
+    if arc_mode:
+        # the box spans the whole chamber, from the backplane (an inserted nozzle) or from just
+        # inside the nozzle body (a flat faceplate at x = 0); the SU2 region inside the arc, the
+        # inside of the nozzle and the nozzle body are one closed surface (sparta/surf.arc_body)
+        R_e = float(ho["r_exit_m"])
+        R_o, L_d = outer_body(case, R_e)
+        x_back = -L_d if R_o else -R_e
+        box = (x_back, Lx, 0.0, Rext)
+        arc = read_arc(inflow_file)
+        pts, types, custom = ssurf.arc_body(arc, R_e, x_back, box, R_o)
+        walls = dict(T=T_wall, arc=True, pts=pts, types=types, custom=custom, n_arc=len(arc["x1"]),
+                     r_exit=R_e, R_o=R_o, L_d=L_d)
+        solid = ssurf.polygon_test(pts)
+    else:
+        box = (x_c, Lx, 0.0, Rext)
+        if x_c < 0:
+            if outer_body(case, field.r_top([x_c])[0])[0]:
+                die("a coupling plane inside an inserted nozzle (geometry.noz_depth_mm) is not supported: "
+                    "use [handoff] coupling = \"arc\", or a plane downstream of the exit")
+            x_w, r_w = ssurf.wall_profile(field, x_c)
+            walls = dict(T=T_wall, pts=ssurf.outline(x_w, r_w, box),
+                         r_plane=float(r_w[0]), r_exit=float(r_w[-1]), n_wall=len(x_w) - 1)
+            solid = ssurf.solid_test(x_w, r_w)
+    ch = schamber.chamber_model(case, gas, ho["mdot_net"], box)
 
     def props(rho, T, u, v):
         n = rho / gas.mass
@@ -100,7 +122,8 @@ def setup(case_path, runs_dir="runs") -> Path:
                      speed=np.where(s, 0.0, p["speed"]))
         return p
 
-    inside = field.xy[:, 0] >= x_c
+    # SU2 nodes in the DSMC gas (not inside the arc, where the dense core would refine the body)
+    inside = (field.xy[:, 0] >= box[0]) & ~solid(field.xy[:, 0], field.xy[:, 1])
     nodes = props(**{q: a[inside] for q, a in field.nodes.items()})
     nodes.update(x=field.xy[inside, 0], y=field.xy[inside, 1])
 
@@ -133,13 +156,13 @@ def setup(case_path, runs_dir="runs") -> Path:
     run_steps = int(get(case, "sparta", "run_steps", 1000))
     hold = adapt_hold(case)
     hold["images"] = hold_images(case, box, hold["steps"], float(d["n"].max()))
-    # dumps fall on multiples of output_every counted from step 0, so with a hold it must
-    # divide both the hold and the run for every averaged block (and the last) to be written
-    out_every = int(get(case, "sparta", "output_every",
-                        math.gcd(hold["steps"], run_steps) if hold["steps"] else run_steps))
-    if hold["steps"] and (hold["steps"] % out_every or run_steps % out_every):
-        die(f"sparta.output_every = {out_every} must divide hold_steps = {hold['steps']} and "
-            f"run_steps = {run_steps} (e.g. {math.gcd(hold['steps'], run_steps)})")
+    # dumps fall on multiples of output_every counted from step 0, so with a hold (and an
+    # adaptation phase) it must divide both that and the run for every averaged block to be written
+    pre = pre_run_steps(hold)
+    out_every = int(get(case, "sparta", "output_every", math.gcd(pre, run_steps) if pre else run_steps))
+    if pre and (pre % out_every or run_steps % out_every):
+        die(f"sparta.output_every = {out_every} must divide hold_steps + adapt_steps = {pre} and "
+            f"run_steps = {run_steps} (e.g. {math.gcd(pre, run_steps)})")
     avg_steps = int(get(case, "sparta", "average_steps", max(out_every // 2, 1)))
     restart_every = int(get(case, "sparta", "restart_every", run_steps))
     if not 0 < avg_steps <= out_every:
@@ -161,15 +184,24 @@ def setup(case_path, runs_dir="runs") -> Path:
             (run_dir / fname).write_text(text)
     # cells inside the nozzle body have no gas: lambda 0 there (SPARTA cannot read inf)
     g.write(run_dir / "grid.sparta", {"lambda": np.where(np.isfinite(d["lam"]), d["lam"], 0.0), "su2_nrho": d["n"]})
-    if walls:
-        ssurf.write_surf(run_dir / "nozzle.surf", walls["pts"],
-                         header=f"Generated by sparta/setup.py from {case_path.name}: nozzle wall from the "
-                                f"coupling plane to the exit, and the faceplate.\nClosed outline, clipped "
-                                f"to the box by read_surf ... clip.")
-    elif (run_dir / "nozzle.surf").exists():
-        (run_dir / "nozzle.surf").unlink()  # from an earlier setup with the plane in the nozzle
+    for stale in ("nozzle.surf", "body.surf", "inflow.sparta", "arc.csv"):  # from an earlier setup
+        if (run_dir / stale).exists():
+            (run_dir / stale).unlink()
+    if walls and walls.get("arc"):
+        ssurf.write_typed_surf(run_dir / "body.surf", walls["pts"], walls["types"], walls["custom"],
+                               header=f"Generated by sparta/setup.py from {case_path.name}: the SU2 region inside "
+                                      f"the coupling arc (type {ssurf.ARC}), the nozzle and its body (type "
+                                      f"{ssurf.WALL}).\nClosed outline, clipped to the box by read_surf ... clip. "
+                                      f"Custom columns per line: nrho [1/m3], vstream (3) [m/s], temp [K].")
+        shutil.copy(inflow_file, run_dir / "arc.csv")
+    else:
+        if walls:
+            ssurf.write_surf(run_dir / "nozzle.surf", walls["pts"],
+                             header=f"Generated by sparta/setup.py from {case_path.name}: nozzle wall from the "
+                                    f"coupling plane to the exit, and the faceplate.\nClosed outline, clipped "
+                                    f"to the box by read_surf ... clip.")
+        shutil.copy(inflow_file, run_dir / "inflow.sparta")
     (run_dir / "in.grid").write_text(in_grid(case_path.name, box, gas.species, stem, fnum, dt, walls, ch))
-    shutil.copy(inflow_file, run_dir / "inflow.sparta")
     io = dict(out_every=out_every, avg_steps=avg_steps, restart_every=restart_every)
     (run_dir / "in.sparta").write_text(in_run(case_path.name, box, gas.species, stem, fnum, dt,
                                               run_steps, hold=hold, walls=walls, chamber=ch, **io))
@@ -182,9 +214,14 @@ def setup(case_path, runs_dir="runs") -> Path:
     per_level = np.bincount(g.level)[1:]
     rep = [
         f"case {name}: {gas.species}, D = {D*1e3:g} mm",
-        f"domain x = [{x_c*1e3:.4g}, {Lx*1e3:.4g}] mm (coupling plane at {x_c/D:.4g} D), "
-        f"r = [0, {Rext*1e3:.4g}] mm",
-        (f"walls: nozzle from r = {walls['r_plane']*1e3:.4g} mm at the plane to {walls['r_exit']*1e3:.4g} mm "
+        f"domain x = [{box[0]*1e3:.4g}, {Lx*1e3:.4g}] mm, r = [0, {Rext*1e3:.4g}] mm; "
+        + (f"coupling arc from x = {x_c*1e3:.4g} mm ({x_c/D:.4g} D) on the axis to the lip, {walls['n_arc']} lines"
+           if arc_mode else f"coupling plane at x = {x_c/D:.4g} D"),
+        (f"walls: the SU2 region inside the arc (removes particles that reach it) and the nozzle "
+         + (f"body, outer radius {walls['R_o']*1e3:.4g} mm, {walls['L_d']*1e3:.4g} mm out of the backplane "
+            f"(xlo, a wall)" if walls["R_o"] else "with a flat faceplate at the exit")
+         + f"; diffuse at {walls['T']:g} K (body.surf)" if arc_mode else
+         f"walls: nozzle from r = {walls['r_plane']*1e3:.4g} mm at the plane to {walls['r_exit']*1e3:.4g} mm "
          f"at the exit ({walls['n_wall']} lines), and the faceplate; diffuse at {walls['T']:g} K (nozzle.surf)"
          if walls else "walls: none (the plane is in the chamber; xlo is open)"),
         schamber.report(ch),
@@ -197,16 +234,18 @@ def setup(case_path, runs_dir="runs") -> Path:
            if fnum_mem > fnum_ppc else ""),
         f"  particles/cell: refined cells median {np.median(ppc[ref]):.3g}, "
         f"10th pct {np.percentile(ppc[ref], 10):.3g}; all gas cells min {ppc[gas_cell].min():.3g}"
-        + (f"; {int((~gas_cell).sum())} cells inside the nozzle body" if walls else ""),
+        + (f"; {int((~gas_cell).sum())} cells inside the {'arc or ' if arc_mode else ''}nozzle body" if walls else ""),
         f"  steady-state particles ~ {ppc.sum():.3g} (~{ppc.sum() * 200 / 1e9:.2g} GB at 200 B each)",
         f"timestep {dt:.3g} s" + ("" if dt == dt_rec else f"  (recommended {dt_rec:.3g})"),
-        f"inflow (from the handoff, {ho['mode']} plane): SU2 net mass flow {ho['mdot_net']:.4g} kg/s, "
-        f"emitted (one-sided) {ho['mdot_inward']:.4g} kg/s; axis Kn_GLL at the plane {ho['kn_at_plane']:.3g}",
+        f"inflow (from the handoff, {ho['mode']} {'' if arc_mode else 'plane'}): SU2 net mass flow {ho['mdot_net']:.4g} kg/s, "
+        f"emitted (one-sided) {ho['mdot_inward']:.4g} kg/s; axis Kn_GLL {'where the arc meets the axis' if arc_mode else 'at the plane'} {ho['kn_at_plane']:.3g}",
         (f"hold: {hold['steps']} steps ({hold['steps'] * dt:.3g} s) without output, then "
-         + (f"adapt the grid to the particle count averaged over the last {hold['window']} steps "
+         + ((f"{hold['cycles']} adaptation cycles over {hold['adapt_steps']} steps, each adapting the grid "
+             if hold["adapt_steps"] else "adapt the grid ")
+            + f"to the particle count averaged over the last {hold['window']} steps "
             f"(refine > {hold['refine']:g}, coarsen < {hold['coarsen']:g} particles)"
             if hold["adapt"] else "no grid adaptation")
-         if hold["steps"] else "hold: none"),
+         if pre else "hold: none"),
         (f"images: image.<step>.ppm every {hold['images']['every']} steps of the hold, "
          f"{hold['images']['width']} x {hold['images']['height']} px, "
          + ("particles (red on black)" if hold["images"]["style"] == "particles" else
@@ -214,7 +253,7 @@ def setup(case_path, runs_dir="runs") -> Path:
          if hold["images"] else "images: none"),
         f"run: {run_steps} steps ({run_steps * dt:.3g} s); output every {out_every} (averaged over the "
         f"last {avg_steps}); restart file every {restart_every}; "
-        f"one transit of the box at the max inflow speed takes {(Lx - x_c) / max(ho['u_max'], 1.0) / dt:.3g} steps",
+        f"one transit of the box at the max inflow speed takes {(Lx - max(x_c, 0.0)) / max(ho['u_max'], 1.0) / dt:.3g} steps",
     ]
     for line in rep:
         log(line)
@@ -223,7 +262,7 @@ def setup(case_path, runs_dir="runs") -> Path:
         warn.append(f"{g.unresolved} cells still exceed lambda/{k} at the level limit "
                     f"(worst by {g.worst:.2g}x): use a finer base_grid, or a SPARTA build with "
                     f"64-bit cell IDs (-DSPARTA_BIGBIG) and a higher max_levels")
-    if "x_breakdown_m" in ho and x_c > ho["x_breakdown_m"]:
+    if not arc_mode and "x_breakdown_m" in ho and x_c > ho["x_breakdown_m"]:
         warn.append(f"Kn_GLL first exceeds {ho['kn_threshold']} at {ho['x_breakdown_m']/D:.3g} D, "
                     f"upstream of the coupling plane: SU2 is not reliable there, use "
                     f"x_couple_D < {ho['x_breakdown_m']/D:.3g} or \"auto\"")
@@ -243,10 +282,36 @@ def setup(case_path, runs_dir="runs") -> Path:
     return run_dir
 
 
+_ARC_READ = ("type custom nrho float 0 custom vstream float 3 custom temp float 0")
+# fix emit/surf names the custom attributes density / vstream / temperature (SPARTA 24Sep2025:
+# fix_emit_surf.cpp; its doc page says nrho / temp). Needs SPARTA with list_custom_surf_changed
+# allocated in Modify::list_init_fixes, or any `custom` option segfaults (sparta/README.md).
+_ARC_EMIT = "custom density s_nrho custom vstream s_vstream custom temperature s_temp"
+
+
+def _arc_collide(walls) -> str:
+    """Collision models of the body's two kinds of lines and of the box face behind it."""
+    return f"""group           arc surf type 2
+group           body surf type 1
+surf_collide    wall diffuse {walls['T']:g} 1.0
+surf_collide    arc vanish
+surf_modify     body collide wall
+surf_modify     arc collide arc
+bound_modify    xlo collide wall
+"""
+
+
 def _walls(walls) -> str:
     """Nozzle wall + faceplate surface and its collision model (empty without walls)."""
     if not walls:
         return ""
+    if walls.get("arc"):
+        return f"""
+# the SU2 region inside the coupling arc (type 2: emits the SU2 state, removes particles that
+# reach it) and the nozzle with its body (type 1: diffuse walls at the SU2 wall temperature).
+# xlo is {"the backplane" if walls.get("R_o") else "inside the nozzle body"}: a wall too.
+read_surf       body.surf {_ARC_READ} clip
+{_arc_collide(walls)}"""
     return f"""
 # nozzle wall (coupling plane -> exit) and faceplate, diffuse at the SU2 wall temperature
 read_surf       nozzle.surf clip
@@ -256,17 +321,36 @@ surf_modify     all collide wall
 
 
 def _walls_restart(walls) -> str:
-    """After read_restart: the surfaces are in the restart file, their collision model is not."""
+    """After read_restart: the surfaces (with their groups and custom values) are in the restart
+    file, their collision models are not."""
     if not walls:
         return ""
+    if walls.get("arc"):
+        return "\n".join(l for l in _arc_collide(walls).splitlines() if not l.startswith("group")) + "\n"
     return f"""surf_collide    wall diffuse {walls['T']:g} 1.0
 surf_modify     all collide wall
 """
 
 
+def _inflow(walls, chamber) -> str:
+    """The SU2 inflow: from the arc lines (fix emit/surf), or from the xlo face (emit/face/file)."""
+    mix = schamber.inflow_mixture(chamber)
+    if walls and walls.get("arc"):
+        return f"fix             inflow emit/surf {mix} arc {_ARC_EMIT}\n"
+    return f"fix             inflow emit/face/file {mix} xlo inflow.sparta XLO\n"
+
+
+def _boundary(chamber, walls) -> str:
+    """boundary styles: xlo open (the coupling plane) or a wall (arc coupling); the rest from the chamber."""
+    bnd = (chamber["boundary"] if chamber else "o ao p").split()
+    if walls and walls.get("arc"):
+        bnd[0] = "s" + (bnd[0][-1])
+    return " ".join(bnd)
+
+
 def in_grid(case_name, box, species, stem, fnum, dt, walls=None, chamber=None) -> str:
     xlo, xhi, ylo, yhi = box
-    bnd = chamber["boundary"] if chamber else "o ao p"
+    bnd = _boundary(chamber, walls)
     return f"""\
 # Generated by sparta/setup.py from {case_name} -- edit the case file, not this.
 # Mesh check: loads the DSMC domain and grid, no flow yet. The inflow from SU2 at
@@ -309,22 +393,46 @@ read_grid       grid_final.sparta
 
 
 def adapt_hold(case) -> dict:
-    """[sparta] hold/adapt settings: a transient hold of hold_steps, then (optionally) a
-    one-time adapt_grid on the particle count averaged over the last adapt_window steps."""
+    """[sparta] hold/adapt settings: a transient hold of hold_steps, then grid adaptation to the
+    particle count averaged over adapt_window steps.
+
+    With adapt_steps > 0, the adaptation is a phase of its own after the hold: adapt_cycles
+    (default 4) blocks of adapt_steps / adapt_cycles steps, each ending with adapt_grid, so the
+    particles settle onto each new grid before the next adaptation. Without it, adapt_grid runs
+    once, over the last adapt_window steps of the hold."""
     ppc = get(case, "sparta", "ppc_target", 20)
     h = dict(steps=int(get(case, "sparta", "hold_steps", 0)),
              adapt=bool(get(case, "sparta", "adapt", True)),
              window=int(get(case, "sparta", "adapt_window", 1000)),
              refine=float(get(case, "sparta", "adapt_refine_count", 4 * ppc)),
-             coarsen=float(get(case, "sparta", "adapt_coarsen_count", ppc)))
-    if h["steps"] < 0:
-        die("sparta.hold_steps must be >= 0")
-    if h["steps"] and h["adapt"]:
+             coarsen=float(get(case, "sparta", "adapt_coarsen_count", ppc)),
+             adapt_steps=int(get(case, "sparta", "adapt_steps", 0)),
+             cycles=int(get(case, "sparta", "adapt_cycles", 4)))
+    if h["steps"] < 0 or h["adapt_steps"] < 0:
+        die("sparta.hold_steps and adapt_steps must be >= 0")
+    if h["adapt_steps"] and not h["adapt"]:
+        die("sparta.adapt_steps needs adapt = true")
+    if h["adapt_steps"]:
+        if h["cycles"] < 1 or h["adapt_steps"] % h["cycles"]:
+            die(f"sparta.adapt_cycles = {h['cycles']} must be positive and divide adapt_steps = {h['adapt_steps']}")
+        cycle = h["adapt_steps"] // h["cycles"]
+        # the averaging fix writes on multiples of the window, counted from step 0
+        if not 0 < h["window"] <= cycle or cycle % h["window"] or h["steps"] % h["window"]:
+            die(f"sparta.adapt_window = {h['window']} must divide hold_steps and each adaptation cycle "
+                f"(adapt_steps / adapt_cycles = {cycle})")
+    elif h["steps"] and h["adapt"]:
         if not 0 < h["window"] <= h["steps"] or h["steps"] % h["window"]:
             die("sparta.adapt_window must be positive and divide hold_steps")
-        if not h["coarsen"] < h["refine"]:
-            die("sparta.adapt_coarsen_count must be below adapt_refine_count")
+    if h["adapt"] and (h["steps"] or h["adapt_steps"]) and not h["coarsen"] < h["refine"]:
+        die("sparta.adapt_coarsen_count must be below adapt_refine_count")
+    if not h["adapt"]:
+        h["adapt_steps"] = 0
     return h
+
+
+def pre_run_steps(hold) -> int:
+    """Steps before the averaged run starts: the hold plus any adaptation phase."""
+    return hold["steps"] + hold.get("adapt_steps", 0)
 
 
 def hold_images(case, box, hold_steps, n_max):
@@ -502,9 +610,37 @@ run             1
 """
 
 
+def _average_count(hold, window_note) -> str:
+    """Particle count per cell, averaged over the next adapt_window steps."""
+    return f"""\
+# particle count per cell, averaged over {window_note}
+compute         hold_n grid all gas n
+fix             hold_n ave/grid all 1 {hold['window']} {hold['window']} c_hold_n[1]
+run             {hold['window']}
+"""
+
+
+def _adapt(hold) -> str:
+    """adapt_grid on the averaged count, then rebalance."""
+    return f"""\
+adapt_grid      all refine coarsen value f_hold_n {hold['refine']:g} {hold['coarsen']:g} combine sum
+unfix           hold_n
+uncompute       hold_n
+balance_grid    rcb part
+"""
+
+
+_ADAPT_NOTE = """\
+# refine cells holding > {refine:g} particles, merge sibling cells holding < {coarsen:g} in total.
+# Refinement stops at the cell-ID bit limit (cells already at the finest level stay);
+# new cells get 0 in the SU2 columns g_su2_nrho, g_lambda.
+"""
+
+
 def _hold_block(hold, walls=None) -> str:
-    """Transient hold, then optional one-time grid adaptation to where the particles are."""
-    if not hold["steps"]:
+    """Transient hold, then grid adaptation to where the particles are: once at the end of the
+    hold, or (adapt_steps) in adapt_cycles blocks after it."""
+    if not hold["steps"] and not hold.get("adapt_steps"):
         return ""
     img = hold.get("images")
     on, off = (_images_on(img, walls), _images_off(img)) if img else ("", "")
@@ -513,25 +649,25 @@ def _hold_block(hold, walls=None) -> str:
 """
     if not hold["adapt"]:
         return txt + f"run             {hold['steps']}\n\n{off}"
-    return txt + f"""\
-run             {hold['steps'] - hold['window']}
-
-# particle count per cell, averaged over the last {hold['window']} steps of the hold
-compute         hold_n grid all gas n
-fix             hold_n ave/grid all 1 {hold['window']} {hold['window']} c_hold_n[1]
-run             {hold['window']}
-
-{off}# ---- adapt the grid to the particles ----------------------------------------------------
-# refine cells holding > {hold['refine']:g} particles, merge sibling cells holding < {hold['coarsen']:g} in total.
-# Refinement stops at the cell-ID bit limit (cells already at the finest level stay);
-# new cells get 0 in the SU2 columns g_su2_nrho, g_lambda.
-adapt_grid      all refine coarsen value f_hold_n {hold['refine']:g} {hold['coarsen']:g} combine sum
-unfix           hold_n
-uncompute       hold_n
-balance_grid    rcb part
-write_restart   restart.*.sparta
-
-"""
+    note = _ADAPT_NOTE.format(**hold)
+    if not hold.get("adapt_steps"):  # once, at the end of the hold
+        return (txt + f"run             {hold['steps'] - hold['window']}\n\n"
+                + _average_count(hold, f"the last {hold['window']} steps of the hold") + "\n"
+                + off
+                + "# ---- adapt the grid to the particles ----------------------------------------------------\n"
+                + note + _adapt(hold) + "write_restart   restart.*.sparta\n\n")
+    # adaptation phase after the hold: adapt_cycles blocks, each ending in adapt_grid
+    cycle = hold["adapt_steps"] // hold["cycles"]
+    txt += (f"run             {hold['steps']}\n\n" if hold["steps"] else "") + off
+    txt += (f"# ---- adapt the grid to the particles: {hold['cycles']} cycles of {cycle} steps -----------------\n"
+            f"# each cycle lets the particles settle on the current grid, then adapts it to the particle\n"
+            f"# count averaged over the cycle's last {hold['window']} steps.\n{note}")
+    for i in range(1, hold["cycles"] + 1):
+        txt += f"\n# adaptation cycle {i} of {hold['cycles']}\n"
+        if cycle > hold["window"]:
+            txt += f"run             {cycle - hold['window']}\n"
+        txt += _average_count(hold, f"the last {hold['window']} steps of cycle {i}") + _adapt(hold)
+    return txt + "write_restart   restart.*.sparta\n\n"
 
 
 def in_run(case_name, box, species, stem, fnum, dt, run_steps, out_every, avg_steps, restart_every,
@@ -541,7 +677,7 @@ def in_run(case_name, box, species, stem, fnum, dt, run_steps, out_every, avg_st
     restart files every restart_every steps and at the end."""
     hold = hold or dict(steps=0, adapt=False)
     xlo, xhi, ylo, yhi = box
-    bnd = chamber["boundary"] if chamber else "o ao p"
+    bnd = _boundary(chamber, walls)
     return f"""\
 # Generated by sparta/setup.py from {case_name} -- edit the case file, not this.
 # DSMC downstream of the coupling plane (xlo), fed by the SU2 state there.
@@ -565,8 +701,7 @@ global          weight cell radius
 global          fnum {fnum:.4g}
 {schamber.gas_block(chamber, species, stem)}timestep        {dt:.4g}
 
-fix             inflow emit/face/file {schamber.inflow_mixture(chamber)} xlo inflow.sparta XLO
-{schamber.boundary_cmds(chamber)}{schamber.fill_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
+{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{schamber.fill_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
 {_hold_block(hold, walls)}# ---- run with averaged output ------------------------------------------------------------
 {_FIRST_STEP_NOTE}
 {_averaging(out_every, avg_steps, chamber, species)}
@@ -594,8 +729,7 @@ seed            ${{seed}}
 
 read_restart    restart.*.sparta balance rcb cell
 collide         vss gas {"gas.vss" if schamber.multi(chamber) else f"{stem}.vss"}
-{_walls_restart(walls)}fix             inflow emit/face/file {schamber.inflow_mixture(chamber)} xlo inflow.sparta XLO
-{schamber.boundary_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
+{_walls_restart(walls)}{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
 {_FIRST_STEP_NOTE}
 {_averaging(out_every, avg_steps, chamber, species)}
 run             ${{target}} upto

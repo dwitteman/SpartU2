@@ -137,6 +137,7 @@ A case is a single TOML file. Each stage reads its own section, which is documen
 that stage's README:
 
 - `[su2]`: see [su2/README.md](su2/README.md#case-file-su2)
+- `[handoff]`: the coupling plane or arc, see [handoff/README.md](handoff/README.md#case-file)
 - `[sparta]`: see [sparta/README.md](sparta/README.md#case-file-sparta)
 
 These sections are shared by both stages:
@@ -153,11 +154,16 @@ dim = 2                        # only 2 / "axial" is implemented
 symmetry = "axial"
 chamb_length_cm = 5            # chamber length downstream of the exit (both domains end here)
 chamb_height_cm = 2.5          # chamber radius (must be > D/2)
+# noz_diam_mm = 4              # nozzle body stuck into the chamber: its outer diameter; optional
+# noz_depth_mm = 30            #   and how far it sticks out of the backplane (su2/README.md); optional
 
 [gas]
 species_file = "he.species"    # the file stem picks the gas in both codes: "he", "ar", "d2" or "n2"
 plen_pres_pa = 1.0e5           # plenum (inlet total) pressure
 plen_temp_K = 300.15           # plenum (inlet total) temperature
+back_pres_pa = 0.1             # chamber pressure: SU2's outlet, and SPARTA's reservoir (older: [su2])
+# background_gas = "ar.species"  # SPARTA chamber gas for chamber = "reservoir"; optional, default the beam gas
+# background_temp_K = 300.15   # optional, default [su2] wall_temp_K
 ```
 
 A CD nozzle replaces the capillary's `throat_length_mm` tube with these keys (see

@@ -1,0 +1,89 @@
+# ASDEX capillary: 0.4 mm x 66 mm tube, D2 from a 1 bar plenum into a 10 x 5 cm chamber.
+#
+# Run (from the repo root; see su2/README.md):
+#   export CASE=examples/ASDEX_Capil_d2.toml
+#   # 1. coarse mesh first: cheap, and a far better start than gas at rest
+#   COARSEN=4 BACK_PRES=1000 STAGES="su2_setup su2" bash run_case.sh
+#   #    then step the back pressure down on the coarse mesh, a restart each:
+#   COARSEN=4 BACK_PRES=100 STAGES=su2_restart bash run_case.sh   # ... 10, 1, 0.1
+#   # 2. full mesh from the coarse solution (the back pressure comes from back_pres_pa below)
+#   FROM=4 STAGES="su2_setup su2_refine" CFL_MAX=500 bash run_case.sh
+#   # 3. once converged: STAGES="handoff sparta_setup" bash run_case.sh, then SPARTA
+# Convergence: watch the inlet/outlet mass flows go flat in su2.log, not just rms[Rho].
+
+[case]
+name = "ASDEX_cap_D2_Ar"
+
+[geometry]
+noz_type = "capillary"
+throat_diam_mm = 0.4          # tube inner diameter D; lengths "in D" elsewhere use this
+throat_length_mm = 66         # tube length L
+noz_diam_mm = 4               # outer diameter of the capillary body (exit face from 0.4 to 4 mm)
+noz_depth_mm = 30             # how far the body sticks out of the backplane: the backplane (an
+                              # isothermal wall) is at x = -30 mm; chamb_length_cm runs from the exit
+
+
+
+dim = 2
+symmetry = "axial"
+chamb_length_cm = 10
+chamb_height_cm = 5
+
+[gas]
+species_file = "d2.species"
+plen_pres_pa = 1.0e5
+plen_temp_K = 300.15
+
+background_gas = "ar.species"       # argon glow discharge: SPARTA's chamber gas (SU2 has D2 only)
+back_pres_pa = 0.04                 # background pressure in chamber: SU2 outlet and SPARTA reservoir
+# background_temp_K = 300.15        # optional, default [su2] wall_temp_K
+
+
+[su2]
+wall_temp_K = 300.15
+faceplate = "wall"            # "wall" (isothermal) or "sym" (slip, no exit-plane wall)
+
+# mesh: structured quad blocks (su2/mesh.py); check runs/<name>/su2/mesh_quality.txt after setup
+first_cell_um = 1.0           # radial cell at the tube wall and the lip
+exit_cell_um = 10.0           # axial cell either side of the exit plane; 1 um would run up the
+                              # faceplate as 1 um x mm cells that freeze at low back pressure
+n_radial_tube = 40            # cells across the tube radius (uniform spacing would be 5 um)
+n_axial_tube = 800            # cells along the tube, clustered at the exit
+n_axial_ext = 300             # cells downstream of the exit, clustered at the exit
+n_radial_ext = 200            # cells from the lip to the chamber radius, clustered at the lip
+n_radial_lip = 40             # cells across the exit face (lip to the outer diameter), inserted nozzle
+n_axial_back = 60             # cells along the outer wall, exit back to the backplane, inserted nozzle
+
+# Lip-line cell along the chamber: 1 um at the lip, 5 um (the tube's uniform radial spacing)
+# from 10 mm on. Without it the 1 um row reaches aspect ratio ~2600 at the outlet; much past
+# 5 um leaves a size jump across the lip line, since the cells below it are at most 5 um.
+lip_relax_x = [0.02, 0.1, 0.25, 0.5, 1.0]           # stations, fractions of the chamber length
+lip_relax_cell_um = [1.0, 5.0, 5.0, 15.0, 25.0]      # radial cell at the lip line at each station
+iterations = 500000
+
+[handoff]
+coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
+# arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
+x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
+breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
+breakdown_thresh_kn = 0.05                  #gll knudsen number 
+
+[sparta]
+# DSMC domain: with the arc, the whole chamber from the backplane, less the nozzle and the SU2 region inside the arc.
+
+base_grid = [200, 100]        # level-1 cells (x, r); refined 2x2 per level from the SU2 field
+
+hold_steps = 1000000           # transient hold (~ one box transit) before the adaptation phase
+adapt_steps = 20000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
+adapt_cycles = 4              # 4 x 5000 steps; the particle count is averaged over the last adapt_window (1000)
+run_steps = 500000             # averaged run after the hold
+
+output_every = 20000          # flow dump interval; must divide hold_steps + adapt_steps and run_steps
+average_steps = 20000
+restart_every = 50000         # restart file interval
+image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
+cells_per_mfp = 3             # refine until cell size <= local mean free path / this
+ppc_target = 20               # particles per refined cell used to choose fnum
+fnum = "auto"                 # or a number; auto = from ppc_target
+timestep_s = "auto"           # or a number; auto = min(0.2 tau_coll, 0.5 cell transit)
+chamber = "reservoir"         # chamber end and outer wall open to still Ar at [gas] back_pres_pa (sparta/README.md)

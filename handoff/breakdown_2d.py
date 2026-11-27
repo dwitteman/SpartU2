@@ -139,7 +139,7 @@ def knudsen_profile(field, gas, mass_fraction=MASS_FRACTION):
 
 
 def main(argv=None):
-    from lib.common import get, load_case, log
+    from lib.common import get, get_first, load_case, log
     from lib.su2_field import Su2Field
     from sparta.gas import load_gas
 
@@ -151,7 +151,8 @@ def main(argv=None):
 
     case = load_case(args.case)
     D = get(case, "geometry", "throat_diam_mm") * 1e-3
-    thr = get(case, "sparta", "kn_breakdown", KN_BREAKDOWN)
+    thr = float(get_first(case, ("handoff", "sparta"), "breakdown_thresh_kn", None)
+                or get_first(case, ("handoff", "sparta"), "kn_breakdown", KN_BREAKDOWN))
     frac = case.get("breakdown", {}).get("mass_fraction", MASS_FRACTION)
     vtu = args.su2 or Path(args.runs) / get(case, "case", "name") / "su2" / "flow.vtu"
     gas = load_gas(get(case, "gas", "species_file"))

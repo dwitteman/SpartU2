@@ -131,6 +131,35 @@ class _Geo:
         return "\n".join(self.lines) + "\n"
 
 
+def outer_body(case: dict, R_exit: float):
+    """(R_o, L_d) of a nozzle body inserted into the chamber, or (None, 0.0) without one.
+
+    [geometry] noz_diam_mm is the outer diameter of the nozzle or capillary body and noz_depth_mm
+    how far it sticks out of the backplane into the chamber: the backplane is then at x = -L_d,
+    the body's outer wall at r = R_o, and the exit face (the lip) at x = 0 runs from R_exit to
+    R_o. Without noz_depth_mm (or with 0) the faceplate is the plane x = 0, as before."""
+    L_d = float(get(case, "geometry", "noz_depth_mm", 0.0)) * 1e-3
+    if L_d == 0:
+        return None, 0.0
+    if L_d < 0:
+        die("geometry.noz_depth_mm must be positive (or 0 for a flat faceplate at the exit)")
+    D_o = get(case, "geometry", "noz_diam_mm", None)
+    if D_o is None:
+        die("geometry.noz_depth_mm needs noz_diam_mm, the outer diameter of the inserted nozzle")
+    R_o = float(D_o) * 1e-3 / 2
+    Rext = get(case, "geometry", "chamb_height_cm") * 1e-2
+    if not R_exit < R_o < Rext:
+        die(f"geometry.noz_diam_mm = {D_o} must lie between the exit diameter "
+            f"({2 * R_exit * 1e3:.4g} mm) and the chamber diameter ({2 * Rext * 1e3:.4g} mm)")
+    return R_o, L_d
+
+
+def last_cell(length: float, n: int, first: float) -> float:
+    """Size of the last of n cells growing geometrically from `first` over `length`."""
+    g = growth_rate(length, n, first)
+    return length / n if g == 1.0 else first * g ** (n - 1)
+
+
 def chamber_stations(case: dict, Lx: float, h: float, nx_e: int, h_x: float = None) -> list:
     """Chamber x stations and the radial first cell at the lip line at each: [(node, x, cell)].
 
@@ -223,50 +252,103 @@ def geo(case: dict, shape: Shape, source: str = "") -> str:
     # the lip_relax stations; the radial first cell at the lip line can grow at each station
     st = chamber_stations(case, Lx, h, nx_e, h_x)
     g_xe = growth_rate(Lx, nx_e, h_x)
+    # an inserted nozzle: block B splits at the body's outer radius R_o into B1 (lip .. R_o,
+    # n_radial_lip cells) and B2 (R_o .. chamber radius), and block C fills the chamber around
+    # the body, from the exit plane back to the backplane at x = -L_d
+    R_o, L_d = outer_body(case, R_e)
+    nr_l = get(case, "su2", "n_radial_lip", 40)
     ax_p, lip_p, top_p = [axis_pts[-1]], [wall_pts[-1]], [G.point(0, Rext)]
+    out_p = [G.point(0, R_o)] if R_o else None
     for _, x, _ in st[1:]:
         ax_p.append(G.point(x, 0))
         lip_p.append(G.point(x, R_e))
         top_p.append(G.point(x, Rext))
+        if R_o:
+            out_p.append(G.point(x, R_o))
     last = len(st) - 1
-    lo, up = [radial[-1]], []  # radial lines at each station: lip -> axis (A), lip -> top (B)
+    # radial lines at each station: lip -> axis (A), lip -> top (B), or lip -> R_o (B1) and
+    # R_o -> top (B2) with an inserted nozzle. B2 starts at B1's last cell size, so the cells
+    # match across r = R_o.
+    lo, up, up2 = [radial[-1]], [], []
     for k, (_, x, h_lip) in enumerate(st):
         if k > 0:
             c = G.line(lip_p[k], ax_p[k], "outlet, lower" if k == last else "chamber station")
             G.transfinite(c, nr, growth_rate(R_e, nr, h_lip))
             lo.append(c)
-        c = G.line(lip_p[k], top_p[k],
-                   "faceplate" if k == 0 else ("outlet, upper" if k == last else "chamber station"))
-        G.transfinite(c, nr_e, growth_rate(Rext - R_e, nr_e, h_lip))
+        where = "faceplate" if k == 0 else ("outlet, upper" if k == last else "chamber station")
+        if not R_o:
+            c = G.line(lip_p[k], top_p[k], where)
+            G.transfinite(c, nr_e, growth_rate(Rext - R_e, nr_e, h_lip))
+            up.append(c)
+            continue
+        c = G.line(lip_p[k], out_p[k], "lip face (nozzle exit face)" if k == 0 else where)
+        G.transfinite(c, nr_l, growth_rate(R_o - R_e, nr_l, h_lip))
         up.append(c)
+        h_o = last_cell(R_o - R_e, nr_l, h_lip)
+        c = G.line(out_p[k], top_p[k], "chamber station" if k == 0 else where)
+        G.transfinite(c, nr_e, growth_rate(Rext - R_o, nr_e, h_o))
+        up2.append(c)
     ax_c, top_c = [], []
     for k in range(last):
         n = st[k + 1][0] - st[k][0]
         c_ax = G.line(ax_p[k], ax_p[k + 1], "axis, chamber")
         c_lip = G.line(lip_p[k], lip_p[k + 1], "lip line extension")
         c_top = G.line(top_p[k], top_p[k + 1], "top")
-        for c in (c_ax, c_lip, c_top):
+        cs = [c_ax, c_lip, c_top]
+        if R_o:
+            c_out = G.line(out_p[k], out_p[k + 1], "outer-radius line extension")
+            cs.append(c_out)
+        for c in cs:
             G.transfinite(c, n, g_xe)
         nA, nB = len(surfaces) + 1, len(surfaces) + 2
         G.lines.append(f"Curve Loop({nA}) = {{{c_ax}, {-lo[k + 1]}, {-c_lip}, {lo[k]}}};")
         G.lines.append(f"Plane Surface({nA}) = {{{nA}}};")
-        G.lines.append(f"Curve Loop({nB}) = {{{c_lip}, {up[k + 1]}, {-c_top}, {-up[k]}}};")
-        G.lines.append(f"Plane Surface({nB}) = {{{nB}}};")
-        surfaces += [nA, nB]
+        if not R_o:
+            G.lines.append(f"Curve Loop({nB}) = {{{c_lip}, {up[k + 1]}, {-c_top}, {-up[k]}}};")
+            G.lines.append(f"Plane Surface({nB}) = {{{nB}}};")
+            surfaces += [nA, nB]
+        else:
+            nB2 = nB + 1
+            G.lines.append(f"Curve Loop({nB}) = {{{c_lip}, {up[k + 1]}, {-c_out}, {-up[k]}}};")
+            G.lines.append(f"Plane Surface({nB}) = {{{nB}}};")
+            G.lines.append(f"Curve Loop({nB2}) = {{{c_out}, {up2[k + 1]}, {-c_top}, {-up2[k]}}};")
+            G.lines.append(f"Plane Surface({nB2}) = {{{nB2}}};")
+            surfaces += [nA, nB, nB2]
         ax_c.append(c_ax)
         top_c.append(c_top)
 
+    walls_face = [up[0]]  # the faceplate marker: x = 0 above the lip, or the whole outer body
+    if R_o:
+        # block C: around the body, from the exit plane (x = 0) back to the backplane (x = -L_d);
+        # axial cells clustered at the exit plane (exit_cell_um), radial cells as in B2 there
+        n_b = get(case, "su2", "n_axial_back", 60)
+        h_o = last_cell(R_o - R_e, nr_l, st[0][2])
+        b_out, b_top = G.point(-L_d, R_o), G.point(-L_d, Rext)
+        c_ow = G.line(out_p[0], b_out, "nozzle outer wall")
+        c_tt = G.line(top_p[0], b_top, "top, around the nozzle")
+        c_bp = G.line(b_out, b_top, "backplane")
+        for c in (c_ow, c_tt):
+            G.transfinite(c, n_b, growth_rate(L_d, n_b, h_x))
+        G.transfinite(c_bp, nr_e, growth_rate(Rext - R_o, nr_e, h_o))
+        nC = len(surfaces) + 1
+        G.lines.append(f"Curve Loop({nC}) = {{{up2[0]}, {c_tt}, {-c_bp}, {-c_ow}}};")
+        G.lines.append(f"Plane Surface({nC}) = {{{nC}}};")
+        surfaces.append(nC)
+        walls_face += [c_ow, c_bp]
+        top_c.append(c_tt)
+
     sl = ", ".join(map(str, surfaces))
     join = lambda cs: ", ".join(map(str, cs))  # noqa: E731
+    outlet = [lo[-1], up[-1]] + ([up2[-1]] if R_o else []) + top_c
     G.lines += [
         f"Transfinite Surface{{{sl}}};",
         f"Recombine Surface{{{sl}}};",
         "",
         f'Physical Curve("inlet") = {{{radial[0]}}};',
         f'Physical Curve("wall") = {{{join(wall_c)}}};',
-        f'Physical Curve("faceplate") = {{{up[0]}}};',
+        f'Physical Curve("faceplate") = {{{join(walls_face)}}};',
         f'Physical Curve("axis") = {{{join(axis_c + ax_c)}}};',
-        f'Physical Curve("outlet") = {{{join([lo[-1], up[-1]] + top_c)}}};',
+        f'Physical Curve("outlet") = {{{join(outlet)}}};',
         f'Physical Surface("fluid") = {{{sl}}};',
     ]
     head = [
@@ -277,6 +359,8 @@ def geo(case: dict, shape: Shape, source: str = "") -> str:
                                     + ("" if s.fine == "none" else f", fine at {s.fine}")
                                     for s in secs),
         f"// first cell {fmt(h)} m (wall, lip), axial cell at the exit plane {fmt(h_x)} m",
+        *([f"// inserted nozzle: outer radius {fmt(R_o)} m, sticks {fmt(L_d)} m out of the backplane "
+           f"(x = {fmt(-L_d)} m); faceplate marker = lip face, outer wall and backplane"] if R_o else []),
         "// lip-line first cell along the chamber: "
         + ", ".join(f"{fmt(h_lip)} m at x = {fmt(x)} m" for _, x, h_lip in st),
         "",

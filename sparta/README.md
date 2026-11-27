@@ -184,8 +184,17 @@ With `hold_steps` set (for example 25000), `in.sparta` runs in three phases:
 
 The total length is `hold_steps` + `run_steps`.
 
-`output_every` is counted from step 0, so with a hold it must divide both `hold_steps` and
-`run_steps`. That way every averaged block, including the last, is written. By default it
+**Adaptation cycles (`adapt_steps`).** One `adapt_grid` call refines a cell at most one level,
+and the particles need time to redistribute onto new cells before the count means anything. With
+`adapt_steps` set (for example 20000), the hold runs on its own and is followed by an adaptation
+phase of `adapt_cycles` blocks (default 4) of `adapt_steps / adapt_cycles` steps. Each block runs,
+averages the particle count over its last `adapt_window` steps and ends in `adapt_grid` and a
+rebalance; one restart file is written after the last. `adapt_window` must divide both
+`hold_steps` and the block length. The total is then `hold_steps` + `adapt_steps` + `run_steps`,
+and images stop at the end of the hold.
+
+`output_every` is counted from step 0, so with a hold it must divide both `hold_steps`
+(+ `adapt_steps`) and `run_steps`. That way every averaged block, including the last, is written. By default it
 is their greatest common divisor, for example 5000 for a 25000-step hold and a 10000-step run.
 
 Limits of the adaptation:
@@ -330,7 +339,7 @@ timestep of order 1e-10 s, with millions of steps for gas to cross the chamber.
 |---|---|---|
 | `"outflow"` (default) | open: every particle that reaches them leaves | whatever the jet leaves behind |
 | `"pump"` | diffuse walls at `pump_temp_K` (default `[su2] wall_temp_K`) that remove a fraction f of the molecules hitting them (`surf_react global f 0`) | set by the balance of jet and pump |
-| `"reservoir"` | open, and inject still background gas at `background_pres_pa`, `background_temp_K` (`fix emit/face`) | held at `background_pres_pa`, with the background's composition |
+| `"reservoir"` | open, and inject still background gas at `[gas] back_pres_pa`, `background_temp_K` (`fix emit/face`) | held at `back_pres_pa`, with the background's composition |
 
 **Pumped walls** model the chamber the way Bi et al. did in OpenFOAM. At steady state the
 pumped rate equals the jet's inflow Ṅ:
@@ -345,8 +354,12 @@ and thermalised by the walls.
 
 **A reservoir** holds the chamber at a set pressure and composition, so the beam's interaction
 with a different background gas can be studied:
-- `background_gas` gives species (`sparta/data` stems) and mole fractions, e.g.
-  `{ ar = 1.0 }` or `{ ar = 0.8, he = 0.2 }`; the default is the beam gas.
+- The chamber state lives in `[gas]`, shared with SU2: `back_pres_pa` (also SU2's outlet
+  pressure), `background_gas` and `background_temp_K` (default `[su2] wall_temp_K`). Older
+  case files with `[sparta] background_pres_pa` / `_temp_K` / `_gas` still work, and those win.
+- `background_gas` is a species file (`"ar.species"`) or species (`sparta/data` stems) and mole
+  fractions, e.g. `{ ar = 1.0 }` or `{ ar = 0.8, he = 0.2 }`; the default is the beam gas. SU2
+  knows only the beam gas: its chamber is beam gas at `back_pres_pa`.
 - The beam inflow then uses its own mixture (`beam`) and the background its own (`bg`). A
   background species that is the beam gas gets its own ID (`N2bg`), so beam and background
   molecules are counted separately even when they are the same gas.
@@ -367,7 +380,8 @@ with a different background gas can be studied:
   files don't store.
 - **Faceplate:** when the coupling plane is in the chamber (x_c ≥ 0), the part of `xlo`
   outside the jet is still open, so it leaks chamber gas; with the plane inside the nozzle the
-  faceplate is a diffuse wall.
+  faceplate is a diffuse wall. With arc coupling `xlo` is a wall (the backplane of an inserted
+  nozzle, or inside the nozzle body).
 
 ### Grid
 
@@ -440,6 +454,42 @@ Setup reports both mass flows. In the N₂ nozzle case, the 0.1 Pa background ov
     trusting near-axis DSMC densities. Possible causes are SPARTA's axisymmetric particle
     weighting (clone/delete) or how it places emitted particles on the innermost face.
 
+### Coupling along an arc
+
+With `[handoff] coupling = "arc"` the SU2 → DSMC interface is the contour Kn_GLL =
+`arc_kn_factor` × `breakdown_thresh_kn` from the axis to the nozzle lip (handoff/arc.py, written
+to `handoff/arc.csv`), not a plane. A plane is placed where the jet core breaks down, so most of
+it cuts through dense gas that is still continuum and that the DSMC grid must then resolve; the
+arc leaves that gas to SU2.
+
+- **Domain:** the box is the whole chamber: from the backplane (x = −`noz_depth_mm`) with an
+  inserted nozzle, or from just inside the nozzle body (x = −R_exit) with a flat faceplate.
+- **Body (`body.surf`):** one closed outline holds the SU2 region inside the arc, the inside of
+  the nozzle and the nozzle body. Arc lines are type 2, walls type 1 (`group arc` / `group body`).
+  Each line carries the SU2 state at its middle as custom per-surf values (`nrho`, `vstream`,
+  `temp`).
+- **Inflow:** `fix emit/surf <mix> arc custom density s_nrho custom vstream s_vstream custom
+  temperature s_temp`: the one-sided Maxwellian through each arc line. Particles that hit the
+  arc from the DSMC side are removed (`surf_collide arc vanish`), as the open `xlo` does for a plane.
+- **Walls:** the nozzle, its exit face, outer wall and the backplane (`xlo`, `bound_modify xlo
+  collide wall`) are diffuse at `[su2] wall_temp_K`.
+- **Grid:** cells inside the body are not refined, and SU2 nodes inside the arc are ignored.
+
+> **SPARTA 24Sep2025 needs a two-line fix for this.** `Modify::list_init_fixes()` writes into
+> `list_custom_surf_changed` without allocating it, so any `fix emit/surf ... custom` segfaults
+> at the first `run`. In `src/modify.cpp`, set `list_custom_surf_changed = NULL;` in the
+> constructor next to `list_surf_react = NULL;`, add `delete [] list_custom_surf_changed;` after
+> both `delete [] list_surf_react;` lines, and add
+> `list_custom_surf_changed = new int[n_custom_surf_changed];` after
+> `list_surf_react = new int[n_surf_react];` in `list_init_fixes()`; then rebuild. This is
+> [patches/sparta-24Sep2025-emit-surf-custom.patch](patches/sparta-24Sep2025-emit-surf-custom.patch):
+> `cd <sparta> && patch -p1 < .../sparta/patches/sparta-24Sep2025-emit-surf-custom.patch`. The doc page
+> also names the attributes `nrho` and `temp`; the code wants `density` and `temperature`.
+
+> **Near the lip the arc reaches dense gas.** Kn_GLL is high in the lip's boundary and shear
+> layers, so the contour meets the exit plane a few µm below the lip, where the gas is still
+> near the sonic exit state. Those few arc lines set the smallest DSMC cells and the timestep.
+
 ### Where to put the coupling plane
 
 The handoff computes the gradient-length Knudsen number, either Kn_GLL = λ|dρ/dx|/ρ on the
@@ -489,7 +539,9 @@ timestep_s = "auto"            # or a number; optional
 # run_steps = 1000             # steps in in.sparta; optional
 # hold_steps = 25000           # transient hold before averaging, then adapt the grid; optional, default 0
 # adapt = true                 # adapt the grid after the hold; optional
-# adapt_window = 1000          # average the particle count over the last this many hold steps; must divide hold_steps
+# adapt_steps = 20000          # adaptation phase after the hold, in adapt_cycles blocks; optional, default 0 (adapt once, at the end of the hold)
+# adapt_cycles = 4             # blocks in the adaptation phase, each ending in adapt_grid; must divide adapt_steps
+# adapt_window = 1000          # average the particle count over the last this many steps of the hold (or of each block)
 # adapt_refine_count = 80      # refine cells with more particles than this; optional, default 4 x ppc_target
 # adapt_coarsen_count = 20     # merge sibling cells with fewer in total; optional, default ppc_target
 # output_every = 1000          # dump the averaged flow every this many steps; optional,
@@ -506,14 +558,13 @@ timestep_s = "auto"            # or a number; optional
 # pump_fraction = 0.12         # pump: share of wall hits removed; or instead
 # pump_pres_pa = 0.125         # pump: target chamber pressure, sets pump_fraction from the SU2 mass flow
 # pump_temp_K = 293.15         # pump: wall temperature; optional, default [su2] wall_temp_K
-# background_pres_pa = 0.125   # reservoir: chamber pressure
-# background_temp_K = 293.15   # reservoir: optional, default [su2] wall_temp_K
-# background_gas = { ar = 1.0 }  # reservoir: species and mole fractions; optional, default the beam gas
+#                              # reservoir: the chamber gas comes from [gas] back_pres_pa, background_gas
+#                              # ("ar.species" or { ar = 1.0 }) and background_temp_K (see above)
 # fill = true                  # pump/reservoir: start the chamber at the target state; optional
 ```
 
-The coupling-plane keys (`x_couple_D`, `couple_margin_D`, `kn_breakdown`, `breakdown_module`)
-are in the same `[sparta]` section but are read by the handoff; see
+The coupling keys (`coupling`, `x_couple_D`, `couple_margin_D`, `breakdown_thresh_kn`,
+`breakdown_module`, `arc_kn_factor`) are in `[handoff]` (older case files: `[sparta]`); see
 [handoff/README.md](../handoff/README.md#case-file). MPI ranks come from `run_case.sh`
 (`NP`), not the case file.
 
@@ -527,7 +578,7 @@ The `[case]`, `[geometry]` and `[gas]` sections are described in the
 | `setup.py` | command-line entry point: domain, grid, fnum/dt, input files; reads the handoff |
 | `inflow.py` | samples SU2 on the coupling plane, writes the `fix emit/face/file` table, Maxwellian fluxes (used by the handoff) |
 | `grid.py` | refinement (`build`), SPARTA cell IDs, `read_grid` file writer |
-| `surf.py` | nozzle wall + faceplate outline (`nozzle.surf`) when the plane is inside the nozzle |
+| `surf.py` | nozzle wall + faceplate outline (`nozzle.surf`) when the plane is inside the nozzle; the arc body (`body.surf`, typed lines with the SU2 state) for arc coupling |
 | `to_paraview.sh` | converts a run's flow dumps and nozzle outline to ParaView with SPARTA's `tools/paraview` scripts |
 | `paraview_dumps.py` | (`pvpython`) used by `to_paraview.sh`: physical names, pressure and Mach number in copies of the dumps, and their pooled mean |
 | `paraview_points.py` | (`pvpython`) used by `to_paraview.sh`: per-cell corners carrying the cell values as point data, so the flow draws correctly with software OpenGL |

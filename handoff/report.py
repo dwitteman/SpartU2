@@ -46,6 +46,41 @@ def analyse(field, gas, x_c, thr):
                 kn_axis_rho=kn_axis_rho, ic=ic, i0=i0, x_throat=x_throat, dom_counts=dom_counts)
 
 
+ARC_KN_TOL = 0.05   # share of the arc's mass flow allowed through lines above 1.5 x the contour level
+ARC_BACKFLOW_TOL = 0.02  # share of the arc's net mass flow allowed to cross back into SU2
+
+
+def arc_checks(a, arc, flows, thr, kn_arc):
+    """(ok, message) checks for an arc coupling surface. Both Kn and backflow are weighted by mass
+    flow: single lines at the axis (SU2's axis density spike) or along the lip's boundary layer
+    can exceed the contour level, and lines nearly parallel to the flow near the lip can carry a
+    little gas back; neither matters unless it carries a real share of the flow."""
+    seg, out = arc["seg"], []
+    mdot = seg["rho"] * seg["un"] * seg["area"]
+    net = mdot.sum()
+    over = np.nan_to_num(kn_arc) > 1.5 * arc["level"]
+    f_over = np.abs(mdot[over]).sum() / net if net > 0 else np.inf
+    out.append((f_over <= ARC_KN_TOL,
+                f"{f_over:.2%} of the arc's mass flow crosses lines with Kn_GLL(2D) > {1.5 * arc['level']:.3g} "
+                f"(1.5 x the contour; largest {np.nanmax(kn_arc):.3g}, on {int(over.sum())} of {len(over)} lines; "
+                f"limit {ARC_KN_TOL:.0%})"))
+    i_ref, ref = (0, "the nozzle inlet") if a["xs"][0] < 0 else (a["i0"], "the exit")
+    m0, mc = a["mdot"][i_ref], flows["mdot_net"]
+    dev = abs(mc / m0 - 1) if m0 else np.inf
+    out.append((dev <= MDOT_TOL, f"SU2 mass flow: {m0:.4g} kg/s at {ref}, {mc:.4g} kg/s through the arc "
+                                 f"({dev:.1%} apart, limit {MDOT_TOL:.0%})"))
+    ratio = flows["mdot_inward"] / flows["mdot_net"] if flows["mdot_net"] else np.inf
+    out.append((ratio < 1.5, f"SPARTA emits {ratio:.2f}x the SU2 net mass flow through the arc"))
+    back = -mdot[mdot < 0].sum() / net if net > 0 else np.inf
+    out.append((back <= ARC_BACKFLOW_TOL,
+                f"{back:.2%} of the net mass flow crosses back into SU2 (on {int((mdot < 0).sum())} lines; "
+                f"limit {ARC_BACKFLOW_TOL:.0%}): SPARTA removes particles hitting the arc, so this gas is lost"))
+    out.append((seg["nrho"].min() >= 0 and seg["T"].min() > 1.0,
+                f"arc state: n {seg['nrho'].min():.3g} to {seg['nrho'].max():.3g} /m3, T {seg['T'].min():.3g} "
+                f"to {seg['T'].max():.3g} K, normal velocity {seg['un'].min():.4g} to {seg['un'].max():.4g} m/s"))
+    return out
+
+
 def checks(a, x_c, x_break, flows, plane, mass_fraction, thr):
     """List of (ok, message) sanity checks."""
     ic, out = a["ic"], []
@@ -97,7 +132,10 @@ def text(a, info, chk):
            else "none in the SU2 domain"),
         "x = 0 is the nozzle exit; x < 0 is inside the nozzle or capillary, where each plane"
         " ends at the wall",
-        f"coupling plane ({info['mode']}): x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D",
+        (f"coupling plane ({info['mode']}): x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D" if not info.get("arc") else
+         f"coupling arc: Kn_GLL = {info['arc']['level']:g} contour, {len(info['arc']['seg']['x1'])} "
+         f"lines from x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D on the axis to the lip; the plane rows below "
+         f"describe x = {x_c / D:.3g} D for comparison"),
         "",
         "Per plane (2D = Boyd's Kn_GLL with rho, T and |V| gradients; mass fraction = share of the",
         "plane's inward mass flow passing through gas with Kn_GLL(2D) > threshold):",
@@ -165,7 +203,11 @@ def figure(path, a, info):
     lk = np.log10(np.clip(a["kn"], 1e-5, 10))
     pc = m.tripcolor(tri, lk, shading="gouraud", cmap="Blues", vmin=-5, vmax=1, rasterized=True)
     m.tricontour(tri, lk, levels=[np.log10(thr)], colors=ORANGE, linewidths=1.2)
-    m.axvline(x_c * 1e3, color=INK, ls=":", lw=1.2)  # coupling plane
+    if info.get("arc"):
+        ap = info["arc"]["pts"] * 1e3
+        m.plot(ap[:, 0], ap[:, 1], color=INK, lw=1.4, ls=":")  # coupling arc
+    else:
+        m.axvline(x_c * 1e3, color=INK, ls=":", lw=1.2)  # coupling plane
     if x_lo < 0:
         m.axvline(0, color=MUTED, ls="--", lw=0.8)  # nozzle exit
     if xb is not None and x_lo <= xb <= ext:
@@ -227,7 +269,10 @@ def figure(path, a, info):
 def write(out_dir, field, gas, info, plane, flows, mass_fraction):
     """Write report.txt (and report.png) to out_dir. Returns the report text."""
     a = analyse(field, gas, info["x_c"], info["thr"])
-    chk = checks(a, info["x_c"], info["x_break"], flows, plane, mass_fraction, info["thr"])
+    if info.get("arc"):
+        chk = arc_checks(a, info["arc"], flows, info["thr"], field.interpolate(a["kn"], info["arc"]["seg"]["mid"]))
+    else:
+        chk = checks(a, info["x_c"], info["x_break"], flows, plane, mass_fraction, info["thr"])
     info = dict(info, mdot_net=flows["mdot_net"], mdot_inward=flows["mdot_inward"],
                 xy=field.xy, simplices=field.simplices)
     txt = text(a, info, chk)

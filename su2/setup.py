@@ -16,7 +16,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # allow `python su2/setup.py` as well as `-m su2.setup`
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.common import die, fmt, get, load_case, log
+from lib.common import die, fmt, get, get_first, load_case, log
 from su2 import mesh
 
 # Continuum gas properties, keyed by the species file stem (sparta/data/<key>.species/.vss).
@@ -57,7 +57,7 @@ def su2_config(case: dict, case_name: str) -> str:
     noz = get(case, "geometry", "noz_type")
     p0 = fmt(get(case, "gas", "plen_pres_pa"))
     T0 = fmt(get(case, "gas", "plen_temp_K"))
-    pb = fmt(get(case, "su2", "back_pres_pa"))
+    pb = fmt(get_first(case, ("gas", "su2"), "back_pres_pa"))  # [gas] (shared with SPARTA), or [su2]
     Tw = fmt(get(case, "su2", "wall_temp_K"))
     iters = get(case, "su2", "iterations")
 
@@ -137,7 +137,7 @@ ITER= {iters}
 
 CONV_FIELD= RMS_DENSITY
 CONV_RESIDUAL_MINVAL= -12
-CONV_STARTITER= 100
+CONV_STARTITER= 10000
 
 % ---- I/O --------------------------------------------------------------------
 MESH_FILENAME= mesh.su2
@@ -157,7 +157,8 @@ SCREEN_WRT_FREQ_INNER= 50
 
 
 # [su2] mesh keys scaled by --coarsen: cell counts are divided by N, cell sizes multiplied
-COUNT_KEYS = ("n_radial_tube", "n_axial_tube", "n_axial_conv", "n_axial_div", "n_axial_ext", "n_radial_ext")
+COUNT_KEYS = ("n_radial_tube", "n_axial_tube", "n_axial_conv", "n_axial_div", "n_axial_ext", "n_radial_ext",
+              "n_radial_lip", "n_axial_back")
 SIZE_KEYS = ("first_cell_um", "exit_cell_um", "throat_cell_um", "lip_relax_cell_um")
 
 

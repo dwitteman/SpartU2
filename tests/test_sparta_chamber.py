@@ -108,3 +108,15 @@ def test_reservoir_inputs_with_a_second_species():
         ("f_avg[11]", "number_density_Ar"), ("f_avg[12]", "axial_velocity_Ar"),
         ("f_avg[13]", "radial_velocity_Ar"), ("f_avg[14]", "azimuthal_velocity_Ar"),
         ("f_avg[15]", "temperature_N2"), ("f_avg[16]", "temperature_Ar")]
+
+
+def test_reservoir_from_the_gas_section():
+    """[gas] back_pres_pa and background_gas (a species file) set the reservoir, shared with SU2."""
+    c = {"su2": {"wall_temp_K": 293.15}, "sparta": {"chamber": "reservoir"},
+         "gas": {"back_pres_pa": 0.04, "background_gas": "ar.species"}}
+    ch = sc.chamber_model(c, N2, MDOT, BOX)
+    assert [(b["id"], b["frac"]) for b in ch["bg"]] == [("Ar", 1.0)]
+    assert ch["P"] == 0.04 and ch["n_bg"] == pytest.approx(0.04 / (KB * 293.15))
+    c["gas"]["background_temp_K"] = 350.0
+    assert sc.chamber_model(c, N2, MDOT, BOX)["T"] == 350.0
+    assert sc.background_composition({"Ar": 3, "n2.species": 1}, N2) == {"ar": 3.0, "n2": 1.0}

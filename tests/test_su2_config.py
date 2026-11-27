@@ -30,3 +30,13 @@ def test_config_converges_on_the_density_residual():
     assert float(conv["CONV_RESIDUAL_MINVAL"]) == -12  # log10 of the residual, in SI units here
     assert int(conv["CONV_STARTITER"]) > 0
     assert not any(k.startswith("CONV_CAUCHY") for k in conv)  # only for coefficient fields
+
+
+def test_back_pressure_from_the_gas_section():
+    c = case(4225)
+    c["su2"].pop("back_pres_pa", None)
+    c["gas"]["back_pres_pa"] = 0.04
+    txt = su2_config(c, "x.toml")
+    assert "MARKER_OUTLET= ( outlet, 0.04 )" in txt and "FREESTREAM_PRESSURE= 0.04" in txt
+    c["su2"]["back_pres_pa"] = 7.0  # [gas] wins over the older [su2] key
+    assert "MARKER_OUTLET= ( outlet, 0.04 )" in su2_config(c, "x.toml")

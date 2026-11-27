@@ -31,7 +31,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from lib.common import get, load_case, log  # noqa: E402
+from lib.common import get, get_first, load_case, log  # noqa: E402
 from sparta.gas import Gas, load_gas  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -274,7 +274,7 @@ def plot_su2(mods, vtus, case, out):
     from lib.su2_field import Su2Field
 
     D = get(case, "geometry", "throat_diam_mm") * 1e-3
-    x_c = get(case, "sparta", "x_couple_D", None)
+    x_c = get_first(case, ("handoff", "sparta"), "x_couple_D", None)
     gas = load_gas(get(case, "gas", "species_file"))
     series = [(m, v) for v in vtus for m in mods]
     fig, (a, b, c) = plt.subplots(3, 1, figsize=(8, 9), sharex=True, height_ratios=[2, 1, 1])

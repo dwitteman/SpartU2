@@ -24,6 +24,28 @@ It reads `runs/<name>/su2/flow.vtu` (or `--su2`) and writes `runs/<name>/handoff
 It takes a few seconds on one core and never launches a solver. Run it again whenever
 SU2 changes, then `sparta/setup.py`.
 
+## Arc coupling
+
+`coupling = "arc"` (`handoff/arc.py`) hands off along the breakdown contour instead of a plane:
+- **Rays:** from the centre of the exit plane, every 0.5° from the axis (0°) to the exit plane
+  (90°). Along each, the first point where Boyd's node Kn_GLL (`breakdown_2d.kn_field`) reaches
+  `arc_kn_factor` × `breakdown_thresh_kn` is an arc point. The arc is star-shaped about the exit
+  centre, so it can't cross itself, and it ends on the exit plane at or below the lip (the rest of
+  the exit plane, up to the lip, is part of it).
+- **Margin:** a lower contour (`arc_kn_factor` < 1), not a distance. Near the lip the contour is
+  a few µm from the exit, and a fixed offset would collapse the arc onto the exit plane.
+- **Axis:** SU2's axisymmetric solution has a density spike on the axis node row (8–15% above
+  the next row, T flat), which makes a Kn_GLL streak a few cells wide along the axis. Rays within
+  `arc_axis_deg` of the axis take the value of the ray at that angle.
+- **Output:** `arc.csv`, one row per arc line from the axis to the lip: its ends and the SU2
+  state at its middle (nrho, u, v, T, the normal velocity un into the DSMC side, rho).
+  `handoff.toml` gets `coupling = "arc"`, `x_couple_m` (where the arc meets the axis), `r_exit_m`
+  and the mass flows through the arc.
+- **Report:** the arc is drawn on the Kn map; the plane rows describe the plane through the
+  arc's axis point, for comparison. Arc checks: the mass flow through lines well over the contour
+  level and the backflow into SU2 (both as shares of the arc's mass flow), the arc mass flow
+  against the SU2 inlet, and the emitted/net ratio.
+
 ## Breakdown criteria
 
 Two versions, chosen with `breakdown_module`:
@@ -91,11 +113,14 @@ of the jet would need DSMC from inside the nozzle.
 ## Case file
 
 ```toml
-[sparta]
-x_couple_D = "auto"            # or a number: force the plane, in throat diameters from the exit (negative inside)
-couple_margin_D = 1            # with "auto": plane this many D upstream of breakdown; optional
-kn_breakdown = 0.01            # Kn_GLL threshold; optional, default the module's KN_BREAKDOWN (0.01)
+[handoff]                      # older case files: these keys in [sparta] still work
+coupling = "plane"             # "plane" (default) or "arc": the Kn_GLL contour from the axis to the lip
+x_couple_D = "auto"            # plane: or a number: force the plane, in throat diameters from the exit (negative inside)
+couple_margin_D = 1            # plane, with "auto": plane this many D upstream of breakdown; optional
+breakdown_thresh_kn = 0.01     # Kn_GLL threshold (older name: kn_breakdown); optional, default the module's KN_BREAKDOWN (0.01)
 breakdown_module = "handoff.breakdown_gll"   # or "handoff.breakdown_2d"; optional
+arc_kn_factor = 1.0            # arc: follow the Kn_GLL = factor x threshold contour (< 1 moves it into the continuum); optional
+arc_axis_deg = 3.0             # arc: rays this close to the axis take the value at this angle; optional
 
 [breakdown]                    # options passed to the module; optional
 mass_fraction = 0.5            # breakdown_2d: share of the plane's mass flow allowed over the threshold
