@@ -123,11 +123,13 @@ class Su2Field:
         self.inside = np.ones(len(self.tri.simplices), bool)
         if cells:
             self._edges = boundary_edges(cells)
-            # Delaunay fills the convex hull; a triangle outside the mesh has all its nodes on
-            # the domain outline (there are no nodes outside it), so only those need testing.
+            # Delaunay fills the convex hull, and across a thin solid inside the domain (the body
+            # of an inserted nozzle) it makes triangles with two nodes on opposite walls and the
+            # third out in the gas beyond. Every triangle outside the mesh touches the outline,
+            # so test all triangles with a node on it (not only those with all three).
             on_edge = np.zeros(len(xy), bool)
             on_edge[self._edges.ravel()] = True
-            cand = np.nonzero(on_edge[self.tri.simplices].all(axis=1))[0]
+            cand = np.nonzero(on_edge[self.tri.simplices].any(axis=1))[0]
             centroid = xy[self.tri.simplices[cand]].mean(axis=1)
             self.inside[cand] = points_inside(centroid, xy, self._edges)
         else:

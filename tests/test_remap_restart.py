@@ -45,3 +45,40 @@ def test_rejects_non_binary(tmp_path):
     (tmp_path / "r.csv").write_text('"PointID","x","y"\n')
     with pytest.raises(SystemExit):
         rr.read_restart(tmp_path / "r.csv")
+
+
+def write_quad_mesh(path, xy, quads):
+    lines = ["NDIME= 2", f"NELEM= {len(quads)}"]
+    lines += [f"9 {a} {b} {c} {d} {i}" for i, (a, b, c, d) in enumerate(quads)]
+    lines += [f"NPOIN= {len(xy)}"] + [f"{x:.17g} {y:.17g} {i}" for i, (x, y) in enumerate(xy)]
+    lines += ["NMARK= 0"]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def block(x0, x1, y0, y1, nx, ny, start):
+    """Nodes and quads of a structured block, node ids from `start`."""
+    xs, ys = np.linspace(x0, x1, nx + 1), np.linspace(y0, y1, ny + 1)
+    xy = np.array([(x, y) for x in xs for y in ys])
+    q = [(start + i * (ny + 1) + j, start + (i + 1) * (ny + 1) + j, start + (i + 1) * (ny + 1) + j + 1,
+          start + i * (ny + 1) + j + 1) for i in range(nx) for j in range(ny)]
+    return xy, q
+
+
+def test_remap_does_not_reach_across_a_solid(tmp_path):
+    """Two gas regions either side of a solid strip 0.2 < y < 1 (an inserted nozzle body), coarse
+    and long-celled above it: a triangulation of the bare nodes would mix the dense gas below
+    into the near-vacuum above."""
+    lo, q_lo = block(0, 10, 0, 0.2, 100, 4, 0)            # small cells, dense gas
+    hi, q_hi = block(0, 10, 1.0, 3.0, 2, 2, len(lo))       # 5-long cells, vacuum
+    xy = np.vstack([lo, hi])
+    rho = np.where(xy[:, 1] < 0.5, 1.0, 1e-6)
+    data = np.column_stack([xy, rho, np.zeros((len(xy), 3))])
+    (tmp_path / "old").mkdir()
+    rr.write_restart(tmp_path / "old" / "restart_flow.dat", NAMES, data)
+    write_quad_mesh(tmp_path / "old" / "mesh.su2", xy, q_lo + q_hi)
+    new = np.array([(x, y) for x in np.linspace(0, 10, 41) for y in (1.0, 1.1, 1.5, 0.0, 0.1, 0.2)])
+    write_mesh(tmp_path / "new.su2", new)
+    rr.remap(tmp_path / "old" / "restart_flow.dat", tmp_path / "new.su2", tmp_path / "new.dat")
+    _, out = rr.read_restart(tmp_path / "new.dat")
+    above = out[:, 1] >= 1.0
+    assert np.all(out[above, 2] == pytest.approx(1e-6)) and np.all(out[~above, 2] == pytest.approx(1.0))

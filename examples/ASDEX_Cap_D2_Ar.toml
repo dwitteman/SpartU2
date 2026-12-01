@@ -1,15 +1,19 @@
-# ASDEX capillary: 0.4 mm x 66 mm tube, D2 from a 1 bar plenum into a 10 x 5 cm chamber.
+# ASDEX capillary: 0.4 mm x 66 mm tube, D2 from a 1 bar plenum, inserted 30 mm into a 10 x 5 cm
+# chamber of Ar at 0.04 Pa.
 #
 # Run (from the repo root; see su2/README.md):
-#   export CASE=examples/ASDEX_Capil_d2.toml
-#   # 1. coarse mesh first: cheap, and a far better start than gas at rest
-#   COARSEN=4 BACK_PRES=1000 STAGES="su2_setup su2" bash run_case.sh
-#   #    then step the back pressure down on the coarse mesh, a restart each:
-#   COARSEN=4 BACK_PRES=100 STAGES=su2_restart bash run_case.sh   # ... 10, 1, 0.1
-#   # 2. full mesh from the coarse solution (the back pressure comes from back_pres_pa below)
-#   FROM=4 STAGES="su2_setup su2_refine" CFL_MAX=500 bash run_case.sh
-#   # 3. once converged: STAGES="handoff sparta_setup" bash run_case.sh, then SPARTA
-# Convergence: watch the inlet/outlet mass flows go flat in su2.log, not just rms[Rho].
+#   export CASE=examples/ASDEX_Cap_D2_Ar.toml
+#   # 1. initialization: coarse mesh, first order, back pressure ramped down ([su2] init_* below)
+#   STAGES=su2_init bash run_case.sh
+#   # 2. full mesh from it, still first order
+#   FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000 STAGES="su2_setup su2_refine" bash run_case.sh
+#   # 3. second order once the inlet mass flow is flat (first order reads ~14% low in the tube);
+#   #    if the CFL falls to 0.5 and stays there, rerun this with SCHEME=HLLC
+#   MUSCL=YES CFL_MAX=20 SU2_ITER=40000 STAGES=su2_restart bash run_case.sh
+#   # 4. once converged: STAGES="handoff sparta_setup" bash run_case.sh, then SPARTA
+# Convergence: watch the inlet mass flow go flat in su2.log, not just rms[Rho]. The outlet only
+# matches it at low back pressure: at 1000 Pa the jet drives a recirculation through the outlet
+# ~65x its own flow, and while the chamber drains after a pressure step the outlet carries more.
 
 [case]
 name = "ASDEX_cap_D2_Ar"
@@ -60,6 +64,16 @@ n_axial_back = 60             # cells along the outer wall, exit back to the bac
 lip_relax_x = [0.02, 0.1, 0.25, 0.5, 1.0]           # stations, fractions of the chamber length
 lip_relax_cell_um = [1.0, 5.0, 5.0, 15.0, 25.0]      # radial cell at the lip line at each station
 iterations = 500000
+solver = "navier_stokes"      # laminar NS (Re ~ 1000 in the capillary); or "euler", "sst" (k-omega), "sa"
+scheme = "ROE"                # convective scheme; HLLC passed Roe's second-order stall but left shocklets
+limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (docs/development_history.md, Findings: SU2)
+# limiter_freeze_iter = 4000  # freeze the limiter after this many iterations of a run
+# su2_init ramp: from rest at the first pressure, then a restart at each lower one, ending at
+# [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
+init_coarsen = 4
+init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa (0.04)
+init_cfl_max = [20, 50, 100, 100, 100]             # per step; the last value repeats
+init_iterations = [20000, 20000, 20000, 20000, 40000]
 
 [handoff]
 coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour

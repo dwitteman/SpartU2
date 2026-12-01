@@ -40,3 +40,86 @@ def test_back_pressure_from_the_gas_section():
     assert "MARKER_OUTLET= ( outlet, 0.04 )" in txt and "FREESTREAM_PRESSURE= 0.04" in txt
     c["su2"]["back_pres_pa"] = 7.0  # [gas] wins over the older [su2] key
     assert "MARKER_OUTLET= ( outlet, 0.04 )" in su2_config(c, "x.toml")
+
+
+def test_init_plan_defaults_and_keys():
+    from su2.setup import init_plan
+
+    c = {"gas": {"back_pres_pa": 0.04}, "su2": {}}
+    coarsen, steps = init_plan(c)
+    assert coarsen == 4
+    assert [p for p, _, _ in steps] == [1000, 100, 10, 1, 0.1, 0.04]  # decades above 1.5 x final
+    assert [c_ for _, c_, _ in steps] == [20, 50, 100, 100, 100, 100] and {n for *_, n in steps} == {20000}
+    c["su2"] = dict(init_coarsen=2, init_back_pres_pa=[500, 5], init_cfl_max=30, init_iterations=[100, 200])
+    assert init_plan(c) == (2, [(500, 30, 100), (5, 30, 200), (0.04, 30, 200)])
+    for bad in (dict(init_back_pres_pa=[10, 100]), dict(init_back_pres_pa=[0.01]), dict(init_cfl_max=[0]),
+                dict(init_coarsen=0)):
+        with pytest.raises(SystemExit):
+            init_plan({"gas": {"back_pres_pa": 0.04}, "su2": bad})
+
+
+def test_su2_init_ramps_down_on_the_coarse_mesh(tmp_path):
+    """run_case.sh su2_init with a stand-in SU2_CFD that reads stdin (as mpirun can) and records
+    each run's settings: every step runs, first from rest, then restarts, each archived."""
+    import shutil
+    import subprocess
+    import sys
+
+    if not shutil.which("gmsh"):
+        pytest.skip("gmsh not on PATH")
+    fake = tmp_path / "SU2_CFD"
+    fake.write_text("#!/bin/bash\ncat > /dev/null\n"
+                    "grep -E '^(RESTART_SOL|MARKER_OUTLET|CFL_ADAPT_PARAM|ITER|MUSCL_FLOW|SLOPE_LIMITER_FLOW|LIMITER_ITER)=' su2.cfg"
+                    " | tr '\\n' ' ' >> calls.txt; echo >> calls.txt\necho r > restart_flow.dat\n")
+    fake.chmod(0o755)
+    case = tmp_path / "c.toml"
+    case.write_text('[case]\nname = "c"\n[geometry]\nnoz_type = "capillary"\nthroat_diam_mm = 0.4\n'
+                    'throat_length_mm = 5\ndim = 2\nsymmetry = "axial"\nchamb_length_cm = 1\nchamb_height_cm = 0.5\n'
+                    '[gas]\nspecies_file = "d2.species"\nplen_pres_pa = 1e5\nplen_temp_K = 300\nback_pres_pa = 0.1\n'
+                    '[su2]\nwall_temp_K = 300\nfirst_cell_um = 1.0\nn_radial_tube = 8\nn_axial_tube = 40\n'
+                    'n_axial_ext = 20\nn_radial_ext = 16\niterations = 10\n'
+                    'init_coarsen = 2\ninit_back_pres_pa = [100, 1]\ninit_cfl_max = [20, 50]\ninit_iterations = 7\n')
+    env = dict(CASE=str(case), RUNS=str(tmp_path / "runs"), PY=sys.executable, SU2_CFD=str(fake),
+               MPIRUN="env", STAGES="su2_init", PATH="/usr/bin:/bin:" + str(Path(shutil.which("gmsh")).parent))
+    r = subprocess.run(["bash", str(ROOT / "run_case.sh")], cwd=ROOT, env=env, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    d = tmp_path / "runs" / "c" / "su2_coarse2"
+    calls = (d / "calls.txt").read_text().splitlines()
+    assert len(calls) == 3
+    for line, (rs, p, cfl) in zip(calls, [("NO", "100", "20"), ("YES", "1", "50"), ("YES", "0.1", "50")]):
+        assert f"RESTART_SOL= {rs}" in line and f"( outlet, {p} )" in line and f"0.5, {cfl} )" in line
+        assert "MUSCL_FLOW= NO" in line and "ITER= 7" in line
+    assert sorted(p.name for p in (d / "archive").iterdir()) == ["1", "2"]
+
+    # a restart with the per-run limiter settings, on a su2.cfg from before LIMITER_ITER existed
+    cfg = d / "su2.cfg"
+    cfg.write_text("".join(l for l in cfg.read_text().splitlines(True) if not l.startswith("LIMITER_ITER=")))
+    env.update(STAGES="su2_restart", COARSEN="2", MUSCL="YES", LIMITER="BARTH_JESPERSEN", LIMITER_ITER="5")
+    r = subprocess.run(["bash", str(ROOT / "run_case.sh")], cwd=ROOT, env=env, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    last = (d / "calls.txt").read_text().splitlines()[-1]
+    assert "MUSCL_FLOW= YES" in last and "SLOPE_LIMITER_FLOW= BARTH_JESPERSEN" in last and "LIMITER_ITER= 5" in last
+
+
+def test_solver_scheme_and_limiter_settings():
+    def cfg(**su2):
+        c = case(4225)
+        c["su2"].update(su2)
+        return dict(re.findall(r"^([A-Z_0-9]+)= (.+)$", su2_config(c, "x.toml"), re.M))
+
+    d = cfg()  # defaults: laminar NS, Roe, Venkatakrishnan never frozen
+    assert (d["SOLVER"], d["KIND_TURB_MODEL"], d["CONV_NUM_METHOD_FLOW"]) == ("NAVIER_STOKES", "NONE", "ROE")
+    assert d["SLOPE_LIMITER_FLOW"] == "VENKATAKRISHNAN" and d["LIMITER_ITER"] == "999999"
+    assert "MARKER_ISOTHERMAL" in d and "MARKER_EULER" not in d and "CONV_NUM_METHOD_TURB" not in d
+    assert "RESIDUAL" in d["VOLUME_OUTPUT"] and d["SCREEN_OUTPUT"].endswith("NONPHYSICAL_POINTS )")
+    e = cfg(solver="Euler")
+    assert e["SOLVER"] == "EULER" and e["MARKER_EULER"] == "( wall, faceplate )" and "MARKER_ISOTHERMAL" not in e
+    k = cfg(solver="k-omega", scheme="hllc", limiter="barth_jespersen", limiter_freeze_iter=3000)
+    assert (k["SOLVER"], k["KIND_TURB_MODEL"], k["CONV_NUM_METHOD_TURB"]) == ("RANS", "SST", "SCALAR_UPWIND")
+    assert (k["CONV_NUM_METHOD_FLOW"], k["SLOPE_LIMITER_FLOW"], k["LIMITER_ITER"]) == ("HLLC", "BARTH_JESPERSEN", "3000")
+    assert cfg(solver="spalart-allmaras")["KIND_TURB_MODEL"] == "SA"
+    for bad in (dict(solver="les"), dict(scheme="roe2"), dict(limiter="minmod"), dict(limiter_freeze_iter=-1)):
+        with pytest.raises(SystemExit):
+            cfg(**bad)
