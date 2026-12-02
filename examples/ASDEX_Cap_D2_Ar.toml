@@ -92,8 +92,9 @@ adapt_steps = 20000           # adaptation phase after the hold, in adapt_cycles
 adapt_cycles = 4              # 4 x 5000 steps; the particle count is averaged over the last adapt_window (1000)
 run_steps = 500000             # averaged run after the hold
 
-output_every = 20000          # flow dump interval; must divide hold_steps + adapt_steps and run_steps
-average_steps = 20000
+output_every = 20000          # flow dump interval (dumps fall on multiples of it, from step 0)
+average_steps = 20000         # steps averaged per dump (<= output_every)
+sample_every = 10             # sample the averages every 10 steps (default 1)
 restart_every = 50000         # restart file interval
 image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 cells_per_mfp = 3             # refine until cell size <= local mean free path / this

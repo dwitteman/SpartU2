@@ -1,3 +1,9 @@
+SPARTA 24Sep2025: any fix emit/surf ... custom option segfaults (address 0x4, in
+Modify::list_init_fixes(), which uses list_custom_surf_changed without allocating it).
+Written for SpartU2 (2026-12-01), not distributed by the SPARTA developers; it makes the same
+change as upstream's fix of 30 Sep 2025 (github.com/sparta/sparta). From the SPARTA directory:
+  patch -p1 < .../sparta-24Sep2025-emit-surf-custom.patch
+
 --- a/src/modify.cpp
 +++ b/src/modify.cpp
 @@ -50,6 +50,7 @@

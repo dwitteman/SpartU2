@@ -1,3 +1,6 @@
+For a SPARTA source patched with sparta-24Sep2025-emit-surf-custom.patch before 2026-12-01:
+that first version left out this counter reset (upstream's fix has it). Written for SpartU2.
+
 --- a/src/modify.cpp
 +++ b/src/modify.cpp
 @@ -613,6 +613,7 @@

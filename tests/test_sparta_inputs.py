@@ -4,7 +4,8 @@ import re
 
 import pytest
 
-from sparta.setup import adapt_hold, flow_columns, flow_columns_text, hold_images, in_continue, in_run
+from sparta.setup import (adapt_hold, flow_columns, flow_columns_text, hold_images, in_continue, in_run,
+                          output_settings, output_steps)
 
 BOX = (0.005, 0.12, 0.0, 0.06)
 IO = dict(out_every=5000, avg_steps=2500, restart_every=10000)
@@ -164,3 +165,42 @@ def test_adaptation_cycle_checks():
         adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 2000, "adapt_cycles": 4}})  # cycle 500 < window
     with pytest.raises(SystemExit, match="adapt = true"):
         adapt_hold({"sparta": {"hold_steps": 25000, "adapt_steps": 20000, "adapt": False}})
+
+
+def test_averages_sample_every_n_steps():
+    fix = lambda text: next(x for x in commands(text) if x.startswith("fix avg ave/grid")).split()[4:7]
+    assert fix(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, **IO)) == ["1", "2500", "5000"]
+    # every 10th step of the last 2500: 250 samples, dumped every 5000 steps
+    assert fix(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, sample_every=10, **IO)) == ["10", "250", "5000"]
+    assert fix(in_continue("case.toml", "n2", 10000, sample_every=10, **IO)) == ["10", "250", "5000"]
+
+
+def test_output_settings_checks():
+    sp = lambda **k: {"sparta": k}
+    assert output_settings(sp(output_every=20000, average_steps=20000, sample_every=10), 1020000, 500000) == \
+        dict(out_every=20000, avg_steps=20000, sample_every=10, restart_every=500000)
+    # the output interval need not divide the hold or the run any more
+    assert output_settings(sp(output_every=100000, average_steps=100000), 1020000, 500000)["out_every"] == 100000
+    assert output_settings(sp(), 25000, 10000)["out_every"] == 5000  # default: gcd of the two
+    with pytest.raises(SystemExit, match="sample_every = 3 must divide"):
+        output_settings(sp(output_every=20000, average_steps=20000, sample_every=3), 0, 100000)
+    with pytest.raises(SystemExit, match="ends before the first averaged output"):
+        output_settings(sp(output_every=100000), 1020000, 150000)
+
+
+def test_averaging_starts_on_the_first_multiple_of_output_every_after_the_hold():
+    assert output_steps(1020000, 500000, 100000) == dict(start=1100000, end=1520000, dumps=4, last=1500000,
+                                                         tail=20000)
+    assert output_steps(25000, 10000, 5000) == dict(start=25000, end=35000, dumps=2, last=35000, tail=0)
+    hold = adapt_hold({"sparta": {"hold_steps": 24000, "adapt": False}})
+    c = commands(in_run("case.toml", BOX, "N2", "n2", 1e17, 1e-8, 10000, hold=hold, **IO))
+    # 24000 -> 25000 without averaging, one step, then to 34000 (one dump, at 30000)
+    assert [x for x in c if x.startswith("run ")] == ["run 24000", "run 1000", "run 1", "run 8999", "run 0"]
+    assert index_of(c, r"run 1000$") < index_of(c, r"run 1$") < index_of(c, r"fix avg")
+
+
+def test_continuation_starts_averaging_on_a_multiple_of_output_every():
+    c = commands(in_continue("case.toml", "n2", 10000, **IO))
+    i = c.index("variable align equal ceil(step/5000)*5000")
+    assert c[i + 1:i + 3] == ["run ${align} upto", "run 1"]
+    assert c.index("read_restart restart.*.sparta balance rcb cell") < i < index_of(c, r"fix avg")

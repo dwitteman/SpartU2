@@ -1,0 +1,60 @@
+SPARTA master at commit dc8edf99 (24 Nov 2026; github.com/sparta/sparta): the same fix as
+sparta-24Sep2025-emit-surf-tally-weight.patch. With grid cell weighting, compute surf weights each
+particle that fix emit/surf emits with whatever p->weight its memory slot last held:
+add_particle() does not set it, and Particle::pre_weight() sets it only later in the step, after
+fix emit/surf has passed the particle to surf_tally(). The flow is right; the emission that compute
+surf reports is not. Written for SpartU2 (2026-12-02), not from the SPARTA developers. Gives the
+particle its cell's weight before the tally, at all four add_particle() calls (one-pass and
+two-pass emission). From the SPARTA directory:
+  patch -p1 < .../sparta-dc8edf99-emit-surf-tally-weight.patch
+
+--- a/src/fix_emit_surf.cpp	2026-12-02 14:06:14.073250753 +1100
++++ b/src/fix_emit_surf.cpp	2026-12-02 14:06:14.087324148 +1100
+@@ -892,6 +892,11 @@
+           p->flag = PSURF + 1 + isurf;
+           p->dtremain = dt * random->uniform();
+ 
++          // the weight Particle::pre_weight() gives it later this step:
++          // surf_tally() below weights the emitted particle with it
++
++          if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+           if (nsurf_tally)
+             for (int k = 0; k < nsurf_tally; k++)
+               slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);
+@@ -1010,6 +1015,11 @@
+         p->flag = PSURF + 1 + isurf;
+         p->dtremain = dt * random->uniform();
+ 
++        // the weight Particle::pre_weight() gives it later this step:
++        // surf_tally() below weights the emitted particle with it
++
++        if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+         if (nsurf_tally)
+           for (int k = 0; k < nsurf_tally; k++)
+             slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);
+@@ -1215,6 +1225,11 @@
+           p->flag = PSURF + 1 + isurf;
+           p->dtremain = dt * random->uniform();
+ 
++          // the weight Particle::pre_weight() gives it later this step:
++          // surf_tally() below weights the emitted particle with it
++
++          if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+           if (nsurf_tally)
+             for (int k = 0; k < nsurf_tally; k++)
+               slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);
+@@ -1320,6 +1335,11 @@
+         p->flag = PSURF + 1 + isurf;
+         p->dtremain = dt * random->uniform();
+ 
++        // the weight Particle::pre_weight() gives it later this step:
++        // surf_tally() below weights the emitted particle with it
++
++        if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+         if (nsurf_tally)
+           for (int k = 0; k < nsurf_tally; k++)
+             slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);

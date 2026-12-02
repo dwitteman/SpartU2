@@ -29,7 +29,7 @@ python handoff/handoff.py my_case.toml --runs /scratch/runs
 - **Arc** (`coupling = "arc"`): the contour Kn_GLL = `arc_kn_factor` × `breakdown_thresh_kn`, found
   along rays from the exit centre, from the axis to the lip. The SU2 region inside it is left out
   of DSMC, so dense near-exit gas is not simulated twice. The DSMC box becomes the whole chamber.
-  Needs SPARTA with the emit/surf fix ([sparta/README.md](../sparta/README.md#required-sparta-fix)).
+  Needs a recent SPARTA ([sparta/README.md](../sparta/README.md#sparta-version)).
 
 **Breakdown modules** (`breakdown_module`, for the plane):
 

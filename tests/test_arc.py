@@ -104,3 +104,4 @@ def test_arc_inputs_use_the_body_surface_and_emit_from_it():
     cont = in_continue("c.toml", "d2", 2000, walls=walls, **io)
     assert "read_surf" not in cont and "group" not in cont  # surfaces and groups come from the restart
     assert "surf_modify     arc collide arc" in cont and "emit/surf gas arc" in cont
+    assert "compute         arcflux" not in run + cont  # no SPARTA-side arc tallies (sparta/arc_check.py instead)

@@ -25,8 +25,9 @@ RUN_SPARTA_TESTS=1 .venv/bin/python -m pytest tests/test_inflow.py   # include t
 | `test_breakdown_gll.py`, `test_breakdown_2d.py` | breakdown modules, the report |
 | `test_handoff.py` | coupling plane choice, `handoff.toml`, `run_case.sh` parses |
 | `test_arc.py` | the arc, its mass flow, `body.surf`, arc inputs |
+| `test_arc_check.py` | `sparta/arc_check.py`: DSMC against SU2 next to the arc from flow dumps; the hot-emission flag |
 | `test_inflow.py` | plane inflow fluxes and file; opt-in SPARTA check |
-| `test_sparta_inputs.py`, `test_sparta_chamber.py` | `in.sparta` / `in.continue`: hold, adaptation cycles, images, chamber modes |
+| `test_sparta_inputs.py`, `test_sparta_chamber.py` | `in.sparta` / `in.continue`: hold, adaptation cycles, images, sampling, when the averaging starts, chamber modes |
 | `test_surf.py`, `test_paraview_dumps.py` | nozzle outline; ParaView dump pooling |
 | `plot_test_breakdown_gll.py` | not a test: one plot per breakdown test (`python tests/plot_test_breakdown_gll.py`) |
 

@@ -156,21 +156,11 @@ def setup(case_path, runs_dir="runs") -> Path:
     run_steps = int(get(case, "sparta", "run_steps", 1000))
     hold = adapt_hold(case)
     hold["images"] = hold_images(case, box, hold["steps"], float(d["n"].max()))
-    # dumps fall on multiples of output_every counted from step 0, so with a hold (and an
-    # adaptation phase) it must divide both that and the run for every averaged block to be written
     pre = pre_run_steps(hold)
-    out_every = int(get(case, "sparta", "output_every", math.gcd(pre, run_steps) if pre else run_steps))
-    if pre and (pre % out_every or run_steps % out_every):
-        die(f"sparta.output_every = {out_every} must divide hold_steps + adapt_steps = {pre} and "
-            f"run_steps = {run_steps} (e.g. {math.gcd(pre, run_steps)})")
-    avg_steps = int(get(case, "sparta", "average_steps", max(out_every // 2, 1)))
-    restart_every = int(get(case, "sparta", "restart_every", run_steps))
-    if not 0 < avg_steps <= out_every:
-        die("sparta.average_steps must be between 1 and output_every")
-    if restart_every <= 0 or out_every <= 0:
-        die("sparta.output_every and restart_every must be positive")
-    if run_steps < 2:
-        die("sparta.run_steps must be at least 2")
+    io = output_settings(case, pre, run_steps)
+    out_every, avg_steps, sample_every, restart_every = (
+        io[k] for k in ("out_every", "avg_steps", "sample_every", "restart_every"))
+    out = output_steps(pre, run_steps, out_every)
 
     # ---- write run directory ------------------------------------------------
     run_dir = Path(runs_dir) / name / "sparta"
@@ -202,7 +192,6 @@ def setup(case_path, runs_dir="runs") -> Path:
                                     f"to the box by read_surf ... clip.")
         shutil.copy(inflow_file, run_dir / "inflow.sparta")
     (run_dir / "in.grid").write_text(in_grid(case_path.name, box, gas.species, stem, fnum, dt, walls, ch))
-    io = dict(out_every=out_every, avg_steps=avg_steps, restart_every=restart_every)
     (run_dir / "in.sparta").write_text(in_run(case_path.name, box, gas.species, stem, fnum, dt,
                                               run_steps, hold=hold, walls=walls, chamber=ch, **io))
     (run_dir / "in.continue").write_text(in_continue(case_path.name, stem, run_steps, walls=walls,
@@ -252,9 +241,16 @@ def setup(case_path, runs_dir="runs") -> Path:
             f"log10 n from {hold['images']['lo']:g} to {hold['images']['hi']:g}")
          if hold["images"] else "images: none"),
         f"run: {run_steps} steps ({run_steps * dt:.3g} s); output every {out_every} (averaged over the "
-        f"last {avg_steps}); restart file every {restart_every}; "
+        f"last {avg_steps}, sampled every {sample_every}); restart file every {restart_every}; "
         f"one transit of the box at the max inflow speed takes {(Lx - max(x_c, 0.0)) / max(ho['u_max'], 1.0) / dt:.3g} steps",
+        f"  {out['dumps']} averaged dumps, steps {out['start'] + out_every} to {out['last']}"
+        + (f"; steps {pre} to {out['start']} run without averaging to reach a multiple of output_every"
+           if out["start"] > pre else "")
+        + (f"; the last {out['tail']} steps are in no dump" if out["tail"] else ""),
     ]
+    if arc_mode:
+        rep.append(f"arc check, after the first dumps: python sparta/arc_check.py {run_dir} (the DSMC gas "
+                   f"next to the arc against SU2)")
     for line in rep:
         log(line)
     warn = []
@@ -283,9 +279,9 @@ def setup(case_path, runs_dir="runs") -> Path:
 
 
 _ARC_READ = ("type custom nrho float 0 custom vstream float 3 custom temp float 0")
-# fix emit/surf names the custom attributes density / vstream / temperature (SPARTA 24Sep2025:
-# fix_emit_surf.cpp; its doc page says nrho / temp). Needs SPARTA with list_custom_surf_changed
-# allocated in Modify::list_init_fixes, or any `custom` option segfaults (sparta/README.md).
+# fix emit/surf names the custom attributes density / vstream / temperature (since 24Sep2025;
+# 20Jan2025 calls them nrho / temp). Needs SPARTA from Dec 2025 or later: 24Sep2025 segfaults on
+# any `custom` option and ignores the custom temperature (sparta/README.md#sparta-version).
 _ARC_EMIT = "custom density s_nrho custom vstream s_vstream custom temperature s_temp"
 
 
@@ -336,7 +332,9 @@ def _inflow(walls, chamber) -> str:
     """The SU2 inflow: from the arc lines (fix emit/surf), or from the xlo face (emit/face/file)."""
     mix = schamber.inflow_mixture(chamber)
     if walls and walls.get("arc"):
-        return f"fix             inflow emit/surf {mix} arc {_ARC_EMIT}\n"
+        return ("# each arc line emits the SU2 state at its middle (custom values from body.surf). Needs a\n"
+                "# SPARTA that uses the custom temperature for the thermal speed (sparta/README.md).\n"
+                f"fix             inflow emit/surf {mix} arc {_ARC_EMIT}\n")
     return f"fix             inflow emit/face/file {mix} xlo inflow.sparta XLO\n"
 
 
@@ -433,6 +431,41 @@ def adapt_hold(case) -> dict:
 def pre_run_steps(hold) -> int:
     """Steps before the averaged run starts: the hold plus any adaptation phase."""
     return hold["steps"] + hold.get("adapt_steps", 0)
+
+
+def output_settings(case, pre, run_steps) -> dict:
+    """[sparta] output settings of the averaged run, checked: out_every (output_every), avg_steps
+    (average_steps), sample_every, restart_every. pre: steps before the averaged run."""
+    out_every = int(get(case, "sparta", "output_every", math.gcd(pre, run_steps) if pre else run_steps))
+    avg_steps = int(get(case, "sparta", "average_steps", max(out_every // 2, 1)))
+    sample_every = int(get(case, "sparta", "sample_every", 1))
+    restart_every = int(get(case, "sparta", "restart_every", run_steps))
+    if restart_every <= 0 or out_every <= 0:
+        die("sparta.output_every and restart_every must be positive")
+    if not 0 < avg_steps <= out_every:
+        die("sparta.average_steps must be between 1 and output_every")
+    if sample_every < 1 or avg_steps % sample_every or out_every % sample_every:
+        die(f"sparta.sample_every = {sample_every} must divide average_steps = {avg_steps} and "
+            f"output_every = {out_every}")
+    if run_steps < 2:
+        die("sparta.run_steps must be at least 2")
+    if output_steps(pre, run_steps, out_every)["dumps"] < 1:
+        die(f"sparta.run_steps = {run_steps} ends before the first averaged output: dumps fall on "
+            f"multiples of output_every = {out_every}, and the averaging starts at the first one after "
+            f"the hold (step {output_steps(pre, run_steps, out_every)['start']})")
+    return dict(out_every=out_every, avg_steps=avg_steps, sample_every=sample_every, restart_every=restart_every)
+
+
+def output_steps(pre, run_steps, out_every) -> dict:
+    """When in.sparta's averaged output falls. Dumps are on multiples of output_every counted from
+    step 0, so the averaging starts at the first multiple at or after the hold and adaptation (pre
+    steps); the run ends at pre + run_steps. start: step the averaging starts from; dumps: number
+    of complete averaged windows; last: step of the last dump; tail: steps after it."""
+    start = -(-pre // out_every) * out_every
+    end = pre + run_steps
+    dumps = max((end - start) // out_every, 0)
+    last = start + dumps * out_every
+    return dict(start=start, end=end, dumps=dumps, last=last, tail=end - last if dumps else 0)
 
 
 def hold_images(case, box, hold_steps, n_max):
@@ -563,16 +596,18 @@ def flow_columns_text(case_name, chamber=None, species=None) -> str:
             + "".join(f"{c:<16}{n:<30}{u:<7}{d}\n" for c, n, u, d in rows))
 
 
-def _averaging(out_every, avg_steps, chamber=None, species=None) -> str:
+def _averaging(out_every, avg_steps, chamber=None, species=None, sample_every=1) -> str:
     """Time-averaged flow field and its dump. With several species, per-species n, u, v, w and T
-    follow the existing columns."""
+    follow the existing columns. Samples every sample_every steps of the last avg_steps."""
     computes, refs, labels = schamber.species_columns(chamber, species)
     cols = " ".join(c for c, *_ in flow_columns(chamber, species))
     note = ("# flow.*.dump columns after g_lambda: " + " ".join(labels) + "\n") if labels else ""
+    sampling = (f"# each dump: the mean of {avg_steps // sample_every} samples, one every {sample_every} steps of the "
+                f"last {avg_steps}\n" if sample_every > 1 else "")
     return f"""\
 compute         g grid all gas nrho massrho u v w
 compute         th thermal/grid all gas temp
-{computes}{note}fix             avg ave/grid all 1 {avg_steps} {out_every} c_g[1] c_g[2] c_g[3] c_g[4] c_th[1] c_g[5]{refs}
+{computes}{note}{sampling}fix             avg ave/grid all {sample_every} {avg_steps // sample_every} {out_every} c_g[1] c_g[2] c_g[3] c_g[4] c_th[1] c_g[5]{refs}
 dump            flow grid all {out_every} flow.*.dump {cols}
 """
 
@@ -671,13 +706,19 @@ def _hold_block(hold, walls=None) -> str:
 
 
 def in_run(case_name, box, species, stem, fnum, dt, run_steps, out_every, avg_steps, restart_every,
-           hold=None, walls=None, chamber=None) -> str:
+           hold=None, walls=None, chamber=None, sample_every=1) -> str:
     """Coupled DSMC run from an empty box: SU2 inflow on xlo; an optional transient hold
-    with grid adaptation; then run_steps with averaged output every out_every steps;
-    restart files every restart_every steps and at the end."""
+    with grid adaptation; then run_steps with averaged output every out_every steps (from the
+    first multiple of out_every after the hold); restart files every restart_every steps and at
+    the end."""
     hold = hold or dict(steps=0, adapt=False)
     xlo, xhi, ylo, yhi = box
     bnd = _boundary(chamber, walls)
+    pre = pre_run_steps(hold)
+    out = output_steps(pre, run_steps, out_every)
+    align = (f"# averaged windows end on multiples of output_every ({out_every}) counted from step 0: run\n"
+             f"# without averaging up to the first one after the hold\n"
+             f"run             {out['start'] - pre}\n" if out["start"] > pre else "")
     return f"""\
 # Generated by sparta/setup.py from {case_name} -- edit the case file, not this.
 # DSMC downstream of the coupling plane (xlo), fed by the SU2 state there.
@@ -703,16 +744,18 @@ global          fnum {fnum:.4g}
 
 {_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{schamber.fill_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
 {_hold_block(hold, walls)}# ---- run with averaged output ------------------------------------------------------------
-{_FIRST_STEP_NOTE}
-{_averaging(out_every, avg_steps, chamber, species)}
-run             {run_steps - 1}
+{align}{_FIRST_STEP_NOTE}
+{_averaging(out_every, avg_steps, chamber, species, sample_every)}
+run             {out['end'] - out['start'] - 1}
 write_restart   restart.*.sparta
 {_FINAL_GRID}"""
 
 
 def in_continue(case_name, stem, run_steps, out_every, avg_steps, restart_every, walls=None,
-                chamber=None, species=None) -> str:
-    """Continue a run from its latest restart file, up to timestep `target`."""
+                chamber=None, species=None, sample_every=1) -> str:
+    """Continue a run from its latest restart file, up to timestep `target`. The averaging starts
+    at the first multiple of out_every at or after the restart, so the output settings may differ
+    from the run being continued."""
     return f"""\
 # Generated by sparta/setup.py from {case_name} -- edit the case file, not this.
 # Continue the DSMC run from the latest restart.<step>.sparta, up to timestep `target`:
@@ -730,8 +773,12 @@ seed            ${{seed}}
 read_restart    restart.*.sparta balance rcb cell
 collide         vss gas {"gas.vss" if schamber.multi(chamber) else f"{stem}.vss"}
 {_walls_restart(walls)}{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
+# averaged windows end on multiples of output_every ({out_every}) counted from step 0: run without
+# averaging up to the first one at or after the restart (no steps if the restart is on one)
+variable        align equal ceil(step/{out_every})*{out_every}
+run             ${{align}} upto
 {_FIRST_STEP_NOTE}
-{_averaging(out_every, avg_steps, chamber, species)}
+{_averaging(out_every, avg_steps, chamber, species, sample_every)}
 run             ${{target}} upto
 write_restart   restart.*.sparta
 {_FINAL_GRID}"""

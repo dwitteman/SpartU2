@@ -28,7 +28,7 @@ found, and why, is in [docs/development_history.md](docs/development_history.md)
 | Python ≥ 3.11 | with numpy and scipy (`pip install -r requirements.txt`; installed in `.venv`) |
 | gmsh | on `PATH`, able to write the `su2` mesh format |
 | SU2 (`SU2_CFD`) | v8.5.0; on `PATH`, or set `SU2_CFD=/path/to/SU2_CFD` |
-| SPARTA (`spa_mpi`, `spa_serial`) | 24Sep2025 **with** `sparta/patches/sparta-24Sep2025-emit-surf-custom.patch`, or 27Aug2026 or later ([sparta/README.md](sparta/README.md#required-sparta-fix)) |
+| SPARTA (`spa_mpi`, `spa_serial`) | git commit `dc8edf99` (24 Nov 2026), built yourself, the same on every machine; arc coupling doesn't work in 24Sep2025 or older ([sparta/README.md](sparta/README.md#sparta-version)) |
 | MPI (`mpirun`) | set `MPIRUN` to change the launcher |
 
 ## Running a case
@@ -61,6 +61,9 @@ cores and walltime in the `#PBS` lines).
 2. **Handoff:** `runs/<name>/handoff/report.txt` has no `[!!]` lines.
 3. **SPARTA memory:** `runs/<name>/sparta/setup.log` gives the particle count and memory; request
    at least that much.
+4. **Arc coupling**, after the first dumps: `python sparta/arc_check.py runs/<name>/sparta`
+   shows the DSMC gas next to the arc matching SU2, with no `!!` line
+   ([sparta/README.md](sparta/README.md#checking-the-arc-coupling)).
 
 ## run_case.sh
 
@@ -152,7 +155,7 @@ run_case.sh         stages and solver launches
 examples/           case files
 su2/                SU2 setup, mesher (mesh.py, geom/), mesh quality, restart remapping
 handoff/            breakdown criteria, coupling plane/arc, report
-sparta/             SPARTA setup, grid, chamber, surfaces, ParaView export, data/, patches/
+sparta/             SPARTA setup, grid, chamber, surfaces, ParaView export, data/
 lib/                shared helpers, SU2 field reader, capillary mass-flow model
 tests/              tests (pytest)
 docs/               development history

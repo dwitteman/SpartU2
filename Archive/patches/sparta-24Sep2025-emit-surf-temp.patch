@@ -1,0 +1,104 @@
+SPARTA 24Sep2025: fix emit/surf ... custom temperature <attr> ignores the per-surface temperature
+when it draws the emitted particles' velocities and their number: both use the thermal speed of
+the mixture (273.15 K unless the mixture sets a temperature). The custom temperature only reaches
+the rotational and vibrational energies. With arc coupling the arc emits at 273 K instead of the
+SU2 temperature on each line (30 K on the axis of the ASDEX D2 case), too hot and up to ~20% too
+much mass.
+
+Not distributed by the SPARTA developers: written for SpartU2 (2026-12-02) by copying the
+changes of three upstream commits (github.com/sparta/sparta, 18-22 Dec 2025) into the 24Sep2025
+source. The code lines are upstream's; where they go differs, as 24Sep2025 has one perform_task()
+instead of the later onepass/twopass versions, and its init() does what later versions call
+realloc_nspecies(). SPARTA releases after Dec 2025 (27Aug2026) should contain these commits
+(going by their dates; not checked against a release tarball):
+  a6d8d5a  Custom temp should modify vscale: per-task thermal speed from the custom temperature,
+           used for the number to emit (mol_inflow) and for the velocities
+  6ef97a7  Add error check: a custom temperature must be > 0
+  b7e5d80  Fix bug in fix_emit_surf: skip a line that ended up in no part of a split cell
+
+Apply after sparta-24Sep2025-emit-surf-custom.patch, from the SPARTA directory:
+  patch -p1 < .../sparta-24Sep2025-emit-surf-temp.patch
+then rebuild (cd src && make mpi).
+
+--- a/src/fix_emit_surf.cpp
++++ b/src/fix_emit_surf.cpp
+@@ -204,7 +204,7 @@
+       tasks[i].ntargetsp = new double[nspecies];
+     }
+   }
+-  if (subsonic_style == PONLY) {
++  if (subsonic_style == PONLY || temp_custom_flag) {
+     for (int i = 0; i < ntask; i++) {
+       delete [] tasks[i].vscale;
+       tasks[i].vscale = new double[nspecies];
+@@ -389,7 +389,7 @@
+ 
+ void FixEmitSurf::create_task(int icell)
+ {
+-  int i,m,isurf,isp,npoint,isplit,subcell;
++  int i,m,isurf,isp,npoint,isplit,subcell,ispecies;
+   double indot,area,areaone,ntargetsp;
+   double *normal,*p1,*p2,*p3,*path;
+   double cpath[36],delta[3],e1[3],e2[3];
+@@ -444,7 +444,12 @@
+     // if requested, override mixture properties with custom per-surf attributes
+ 
+     if (nrho_custom_flag) nrho = nrho_custom[isurf];
+-    if (temp_custom_flag) temp_thermal_custom = temp_custom[isurf];
++    if (temp_custom_flag) {
++      temp_thermal_custom = temp_custom[isurf];
++      if (temp_thermal_custom <= 0.0)
++        error->one(FLERR,
++                   "Custom temperature for fix emit/surf must be greater than 0.0");
++    }
+     if (vstream_custom_flag) vstream = vstream_custom[isurf];
+     if (speed_custom_flag) magvstream = speed_custom[isurf];
+     if (fractions_custom_flag) fraction = fractions_custom[isurf];
+@@ -460,6 +465,13 @@
+     else {
+       isplit = cells[icell].isplit;
+       subcell = sinfo[isplit].csplits[i];
++
++      // subcell = -1 if the line did not end up in a polygon
++      // see create_surfmap() in cut2d/cut3d
++      // skip the surface in this case
++
++      if (subcell < 0) continue;
++
+       tasks[ntask].pcell = sinfo[isplit].csubs[subcell];
+     }
+ 
+@@ -561,6 +573,15 @@
+       MathExtra::norm3(tasks[ntask].tan2);
+     }
+ 
++    if (temp_custom_flag) {
++      vscale = tasks[ntask].vscale;
++      for (m = 0; m < nspecies; m++) {
++        ispecies = particle->mixture[imix]->species[m];
++        vscale[m] = sqrt(2.0 * update->boltz * temp_thermal_custom /
++                         particle->species[ispecies].mass);
++      }
++    }
++
+     // set ntarget and ntargetsp via mol_inflow()
+     // will be overwritten if mode != FLOW
+     // skip task if final ntarget = 0.0, due to large outbound vstream
+@@ -676,7 +697,7 @@
+     magvstream = tasks[i].magvstream;
+     vstream = tasks[i].vstream;
+ 
+-    if (subsonic_style == PONLY) vscale = tasks[i].vscale;
++    if (subsonic_style == PONLY || temp_custom_flag) vscale = tasks[i].vscale;
+     else vscale = particle->mixture[imix]->vscale;
+     if (normalflag) indot = magvstream;
+     else indot = vstream[0]*normal[0] + vstream[1]*normal[1] + vstream[2]*normal[2];
+@@ -1171,7 +1192,7 @@
+       tasks[i].ntargetsp = NULL;
+   }
+ 
+-  if (subsonic_style == PONLY) {
++  if (subsonic_style == PONLY || temp_custom_flag) {
+     for (int i = oldmax; i < ntaskmax; i++)
+       tasks[i].vscale = new double[nspecies];
+   } else {

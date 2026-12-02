@@ -3,19 +3,28 @@
 Builds the DSMC domain, a grid sized from the SU2 solution, and the SPARTA inputs, then runs
 them. Needs the [handoff](../handoff/README.md) first. Run everything from the repo root.
 
-## Required SPARTA fix
+## SPARTA version
 
-Arc coupling uses `fix emit/surf … custom`, which segfaults in SPARTA 24Sep2025 (at address 0x4,
-in `Modify::list_init_fixes`). SPARTA 27Aug2026 and later have the official fix. For 24Sep2025:
+Use SPARTA from GitHub at commit `dc8edf99` (24 Nov 2026), unpatched, on every machine (your PC
+and the cluster), so that runs match. Build it yourself; a cluster's SPARTA module is usually older:
 
 ```bash
-cd <sparta>                                   # e.g. ~/code/sparta-24Sep2025
-patch -p1 < ~/sim/SpartU2/sparta/patches/sparta-24Sep2025-emit-surf-custom.patch
-cd src && make -j16 mpi                       # and the serial build, if you use spa_serial
+git clone https://github.com/sparta/sparta.git sparta
+cd sparta && git checkout dc8edf99
+cd src && make -j16 mpi && make -j16 serial   # on a cluster: load its MPI module first, make -j4
 ```
 
-A source patched before 2026-12-01 needs `sparta-24Sep2025-emit-surf-custom-fixup.patch` on top
-(`grep -c "n_custom_surf_changed = 0;" src/modify.cpp` gives 2 when it's in).
+Then put `sparta/src` on `PATH` (or `export SPARTA=…/sparta/src/spa_mpi` in `hpc_env.sh`). Arc
+coupling emits from the arc lines with `fix emit/surf … custom`, which older versions get wrong:
+
+| Version | Arc coupling |
+|---|---|
+| 20Jan2025 | no: its `fix emit/surf` custom options are called `nrho` / `temp`, not `density` / `temperature` |
+| 24Sep2025 | no: any `custom` option segfaults, and the lines' temperature is ignored (the arc emits at 273 K; ~14% too much net mass into the ASDEX D₂ chamber) |
+| 27Aug2026 | yes |
+| `dc8edf99` | yes, plus the Nov 2026 bug fixes (emission, `fix ave/*`, `adapt_grid`, cut cells, `surf_collide vanish`, restart files) |
+
+`Archive/patches/` holds patches for 24Sep2025 from 2026-12-01/02; they are not used.
 
 ## Set up
 
@@ -41,16 +50,22 @@ cd runs/<name>/sparta && mpirun -np 18 spa_mpi -in in.sparta -screen none   # by
 2. **Grid adaptation:** with `adapt_steps`, `adapt_cycles` blocks each ending in `adapt_grid`
    (refine cells over `adapt_refine_count` particles, merge siblings under `adapt_coarsen_count`);
    without it, one `adapt_grid` at the end of the hold. A restart file follows.
-3. **Averaged run** (`run_steps`): `flow.<step>.dump` every `output_every` steps, averaged over the
-   last `average_steps`; restart files every `restart_every`.
+3. **Averaged run** (`run_steps`): `flow.<step>.dump` every `output_every` steps, each the mean of
+   a sample every `sample_every` steps over the last `average_steps`; restart files every
+   `restart_every`. Dumps fall on multiples of `output_every` counted from step 0: if the hold
+   doesn't end on one, the steps up to the next one run without averaging (`setup.log` gives the
+   dump steps).
 
-Timing rules (setup stops if they're broken): `output_every` divides `hold_steps + adapt_steps`
-and `run_steps`; `adapt_window` divides `hold_steps` and each adaptation block. A run needs a few
-box transits; `setup.log` gives one transit in steps.
+Timing rules (setup stops if they're broken): `sample_every` divides `average_steps` and
+`output_every`; `average_steps` ≤ `output_every`; `adapt_window` divides `hold_steps` and each
+adaptation block. A run needs a few box transits; `setup.log` gives one transit in steps.
 
 `in.continue` reads the newest restart (grid, particles, fnum, timestep, step number), redefines
 the collision model, walls, inflow and output, and runs to `target`. It doesn't repeat the hold or
-the adaptation. Its log goes to `log.<from>-<to>.sparta`. With plane coupling it reads
+the adaptation. It starts averaging at the first multiple of `output_every` at or after the
+restart, so a continuation can use new output settings: change the case file and rerun
+`sparta_setup` (it rewrites the inputs, not the restart files). Its log goes to
+`log.<from>-<to>.sparta`. With plane coupling it reads
 `inflow.sparta` fresh, so after an SU2 update `handoff sparta_setup sparta_restart` continues with
 the new inflow; with arc coupling the arc and its values come from the restart file, so a new SU2
 state needs a fresh `sparta` run. Restart files are ~100 B per particle; only the newest is needed.
@@ -88,6 +103,26 @@ Writes `runs/<name>/sparta/paraview/`:
   `flow_mean.pvd`, or Windows ParaView via `\\wsl.localhost\Ubuntu\…`.
 - Settings: `PVPYTHON`, `SPARTA_TOOLS`, `SPA_SERIAL` if the defaults aren't found.
 
+## Checking the arc coupling
+
+After the first dumps of an arc-coupled run:
+
+```bash
+python sparta/arc_check.py runs/<name>/sparta                  # pools all flow dumps
+python sparta/arc_check.py runs/<name>/sparta --from 1600000   # from that step on
+```
+
+It compares the DSMC gas in the cell nearest 25 µm outside each arc line (`--probe-um`) with SU2
+at the same point: density, temperature and velocity across the line, for the arc and for eight
+stretches of it from the axis to the lip, with the SU2 mass flow through each and what SPARTA
+emits for it. It writes `arc_check.csv`, one row per line.
+
+- **Supersonic lines** (most of the flow): DSMC/SU2 near 1. In the ASDEX D₂ case T 1.00 and n
+  0.94.
+- **A `!!` line:** the DSMC gas is much hotter than SU2's, so the SPARTA build emits at the wrong
+  temperature (see [SPARTA version](#sparta-version)).
+- **Near the lip** DSMC is thinner than SU2 (see Known issues).
+
 ## Chamber pressure and background gas
 
 `[sparta] chamber` sets the chamber end (`xhi`) and outer wall (`yhi`):
@@ -123,6 +158,7 @@ get per-species columns.
 | `nozzle.surf` | plane inside the nozzle: wall and faceplate |
 | `<gas>.species`, `<gas>.vss` (`gas.*` with a background) | gas data |
 | `flow.<step>.dump` | averaged cells; columns listed in `flow_columns.txt` |
+| `arc_check.csv` | written by `sparta/arc_check.py`: per arc line, DSMC against SU2 just outside it |
 | `restart.<step>.sparta` | restart files |
 | `grid_final.sparta`, `grid_final.<step>.dump` | the grid after adaptation (the dumps are on it) |
 | `image.<step>.ppm` | hold images |
@@ -151,7 +187,9 @@ adapt_cycles = 4               # blocks in the adaptation phase
 # adapt_coarsen_count = 20     # default ppc_target
 run_steps = 500000             # averaged run; default 1000 (a smoke test)
 output_every = 20000           # dump interval; default gcd(hold + adapt, run_steps)
-average_steps = 20000          # averaged steps per dump; default output_every / 2
+average_steps = 20000          # averaged steps per dump (<= output_every); default output_every / 2
+sample_every = 10              # sample the average every 10 steps; default 1. Consecutive steps are
+                               #   nearly the same sample, so 10 loses little and is cheaper
 restart_every = 50000          # default run_steps
 
 # image_every = 2000           # hold images; default 0 (off)
@@ -181,7 +219,10 @@ The coupling keys are in `[handoff]`; MPI ranks come from `run_case.sh` (`NP`).
 - **Near the axis,** particle clones (radial weighting) make density noisy; average longer.
 - **Inflow on the axis row** reads ~14% high in the SPARTA inflow test (not explained yet).
 - **Arc near the lip:** the arc meets the exit plane in near-sonic gas; those lines set the
-  smallest cells and the timestep.
+  smallest cells and the timestep. Just outside them the DSMC gas is thinner than SU2's (n
+  0.3–0.7 of SU2 in the ASDEX D₂ case, in cells ~60× the mean free path) and sends less back to
+  the arc, so SPARTA's net inflow is ~2% above SU2's (measured 2026-12-02 with surface tallies;
+  see docs/development_history.md).
 
 ## Code
 
@@ -194,8 +235,8 @@ The coupling keys are in `[handoff]`; MPI ranks come from `run_case.sh` (`NP`).
 | `inflow.py` | the plane inflow table and Maxwellian fluxes |
 | `gas.py` | `.species`/`.vss` reader, mean free path, viscosity |
 | `to_paraview.sh`, `paraview_dumps.py`, `paraview_points.py` | ParaView export |
+| `arc_check.py` | arc coupling: the DSMC gas next to the arc against SU2 |
 | `data/` | `he`, `ar`, `d2`, `n2` species and VSS files |
-| `patches/` | the SPARTA 24Sep2025 fix |
 
 **New gas:** `data/<gas>.species` and `data/<gas>.vss` (one species each, matching IDs; `RotRel`
 and `VibRel` are probabilities 1/Z, so Z_rot = 5 is `0.2`), plus the SU2 entry in `su2/setup.py`.

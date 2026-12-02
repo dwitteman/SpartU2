@@ -1,0 +1,40 @@
+SPARTA (24Sep2025, and upstream master as of Dec 2026): with grid cell weighting (global weight
+cell ...), compute surf weights each particle that fix emit/surf emits with whatever p->weight
+was left in its memory slot: add_particle() does not set the weight, and Particle::pre_weight()
+sets it only later in the step, after fix emit/surf has passed the particle to surf_tally(). The
+flow itself is right (pre_weight() runs before the move), but the emitted flux that compute surf
+reports is wrong: in the ASDEX D2 arc case by +5% in total and from -11% to +66% along the arc.
+
+Written for SpartU2 (2026-12-02); not from the SPARTA developers and not reviewed by them.
+It gives the particle its cell's weight before the tally, as pre_weight() will. Needed only for the arc diagnostics (arcflux.<step>.dump, arcflux.txt). Apply after
+sparta-24Sep2025-emit-surf-temp.patch, from the SPARTA directory:
+  patch -p1 < .../sparta-24Sep2025-emit-surf-tally-weight.patch
+then rebuild (cd src && make mpi). Later SPARTA versions need the same line after each
+add_particle() call in fix_emit_surf.cpp.
+
+--- a/src/fix_emit_surf.cpp
++++ b/src/fix_emit_surf.cpp
+@@ -782,6 +782,11 @@
+           p->flag = PSURF + 1 + isurf;
+           p->dtremain = dt * random->uniform();
+ 
++          // the weight Particle::pre_weight() gives it later this step:
++          // surf_tally() below weights the emitted particle with it
++
++          if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+           if (nsurf_tally)
+             for (int k = 0; k < nsurf_tally; k++)
+               slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);
+@@ -894,6 +899,11 @@
+         p->flag = PSURF + 1 + isurf;
+         p->dtremain = dt * random->uniform();
+ 
++        // the weight Particle::pre_weight() gives it later this step:
++        // surf_tally() below weights the emitted particle with it
++
++        if (grid->cellweightflag) p->weight = grid->cinfo[pcell].weight;
++
+         if (nsurf_tally)
+           for (int k = 0; k < nsurf_tally; k++)
+             slist_active[k]->surf_tally(p->dtremain,isurf,pcell,0,NULL,p,NULL);

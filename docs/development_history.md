@@ -14,7 +14,7 @@ Code and usage are documented in the READMEs: [README.md](../README.md),
 
 ---
 
-## Current status (2026-12-01)
+## Current status (2026-12-02)
 
 **Case in progress:** `examples/ASDEX_Cap_D2_Ar.toml` (runs/ASDEX_cap_D2_Ar). D₂ from a 1 bar
 plenum through a 0.4 mm × 66 mm capillary whose body (4 mm outer diameter) sticks 30 mm into a
@@ -34,11 +34,18 @@ SPARTA chamber as an argon reservoir.
   units (see Findings, SU2). A first coarse-mesh test of Venkatakrishnan vs Barth–Jespersen vs
   Barth–Jespersen frozen after 3000 iterations was inconclusive (run too slowly; see the log)
   and needs repeating.
-- **SPARTA:** the local build now carries the fix for SPARTA's `fix emit/surf … custom` crash,
-  which arc coupling needs; the corrected patch (2026-12-01, with the counter reset) must still
-  be applied on top (`sparta/patches/…-fixup.patch`). SPARTA 27Aug2026 has the official fix.
+- **SPARTA:** the DSMC run to step 1,520,000 (2026-12-01) is not physical: SPARTA 24Sep2025
+  ignores the arc lines' temperature and emitted the jet at 273 K instead of SU2's 30–230 K, with
+  ~14% too much net mass (log 2026-12-02). Decided: unpatched SPARTA from GitHub at commit
+  `dc8edf99` (24 Nov 2026), the same build on the PC and on Katana (UNSW's cluster, whose SPARTA
+  module, 20Jan2025, can't run the arc inputs). Being built on Katana (2026-12-02). With the
+  upstream temperature fix, the arc emits exactly the one-sided flux of the SU2 state, and the
+  net inflow is 1.02× SU2's (tested on a patched 24Sep2025).
 
 **Next steps (proposed, not yet agreed):**
+0. Build SPARTA `dc8edf99` on the PC too (PATH in ~/.bashrc), then a fresh `sparta` run of the
+   ASDEX case (the grid was adapted to the hot plume) with `sample_every = 10`; check the coupling
+   with `sparta/arc_check.py`.
 1. Get a converged second-order solution: Barth–Jespersen limiter, frozen once the flow has
    formed (`LIMITER=BARTH_JESPERSEN LIMITER_ITER=…`), restarting from the first-order solution.
 2. Restrict the SU2 domain to where Navier–Stokes is valid (the arc reaches ~2.1 mm on the axis
@@ -51,12 +58,73 @@ SPARTA chamber as an argon reservoir.
    isothermal-tube mass flow (`lib/capillary.py`) and with free-jet centreline scaling; the
    known artefacts (axis density row, lip-corner wall temperature) shown to shrink with the mesh.
 
-**Uncommitted at the time of writing:** the remap fix, `su2_init`, the solver/scheme/limiter
-settings, the corrected SPARTA patch and this file (everything after commit 4e3c93b).
+**Uncommitted at the time of writing:** the 2026-12-02 work (`sample_every`, the output alignment,
+`sparta/arc_check.py`, the SPARTA version notes, the unused patches) and this file (everything
+after c8d321d).
 
 ---
 
 ## Log
+
+### 2026-12-02: arc emission at the wrong temperature; SPARTA version; sampling every N steps
+
+- **Question:** the arc seemed to put too much gas into the DSMC chamber. To measure it, the arc
+  runs got temporary surface tallies: `compute surf arc species mflux mflux_incident norm flow`
+  through `fix ave/surf` (kg/s per line, per species), compared with SU2 by a script. These were
+  removed again once the cause was found (below).
+- **Cause: SPARTA 24Sep2025's `fix emit/surf` ignores `custom temperature`** when it sets the
+  thermal speed. Both the number emitted and the particle velocities use the mixture's
+  temperature. The `beam` mixture sets none, so that was SPARTA's default of 273.15 K. The custom
+  value only reached the rotational energy. In the run to step 1,520,000 the DSMC gas just
+  outside the arc on the axis was at 265–268 K, where SU2 has 30 K (mean of the last 10 dumps).
+  Mass emitted: 4.71e-6 kg/s, 1.22× the SU2 net flow of 3.87e-6. The one-sided flux at the
+  lines' own temperatures is 4.21e-6 (1.09×). The net into the chamber was ≈4.41e-6 (1.14×).
+  Upstream fixed it on 19 Dec 2025 (a6d8d5a "Custom temp should modify vscale", with b7e5d80 and
+  6ef97a7), so 27Aug2026 should have it. We copied those changes into the 24Sep2025 source as
+  `Archive/patches/sparta-24Sep2025-emit-surf-temp.patch`: our patch, not a SPARTA release (the
+  SPARTA developers publish whole releases and the commits on GitHub, not patches).
+- **Second SPARTA bug, in the diagnostics only:** `fix emit/surf` passes each new particle to
+  `compute surf` before its weight is set. `add_particle()` leaves the weight alone, and
+  `Particle::pre_weight()` sets it later in the step. With `global weight cell radius` the
+  emission tally therefore used whatever weight the memory slot last held: +5% in total, −11% to
+  +66% along the arc. The flow itself is unaffected. Upstream master still has this (Dec 2026).
+  Fixed for the test with our own patch, which sets the cell's weight before the tally.
+- **Verified** with 10,000-step continuations of restart.1520000 (scratch copies, 8 ranks):
+
+  | build | emitted | removed | net (all / SU2 net) |
+  |---|---|---|---|
+  | installed (no fixes) | 1.32 (tally biased) | 0.079 | 1.24 (tally biased; ≈1.14 true) |
+  | temperature fix | 1.15 (tally biased) | 0.066 | 1.08 (biased) |
+  | temperature + weight fixes | **1.088 = expected, 0.998–1.004 per stretch** | 0.067 | **1.021** |
+
+  With both fixes, the DSMC T 25 µm outside the arc on the axis stretches was 32, 36 and 45 K,
+  against SU2's 31, 35 and 46 K. Near the lip the DSMC gas is colder and thinner (n 0.3–0.7 of
+  SU2). It returns less gas to the arc than SU2's own backflow, which makes up the remaining 2%.
+  That region has cells ~60× the mean free path.
+- **Decided: no custom patches; SPARTA at git commit `dc8edf99` (24 Nov 2026) on every machine.**
+  The user was wary of patching SPARTA, and the version comparison settled it (from each
+  version's source):
+  - **20Jan2025**, Katana's module, can't read our inputs: its custom options are `nrho` / `temp`.
+  - **24Sep2025** has the segfault and the 273 K bug.
+  - **27Aug2026** has upstream's fixes for both, and places emitted particles ∝ r in axisymmetric
+    runs (Jul 2026).
+  - **Master** adds a large bug-fix batch of 5 Nov 2026: `fix emit/*`, `compute surf` (emitted
+    particles no longer count as impacts), `fix ave/grid`, `ave/surf`, `ave/time`, `adapt_grid`,
+    balancing, Cut2d, `surf_collide vanish` (an uninitialized `reaction`) and restart reading.
+
+  A clone pinned to one commit keeps the PC and the cluster identical. The patches are kept,
+  unused, in `Archive/patches/` (README there).
+- **No SPARTA-side arc diagnostics:** without the weight fix, their emitted and net numbers are
+  wrong, and the cause is known. What stays is `sparta/arc_check.py`, from the flow dumps only. It
+  compares the DSMC gas 25 µm outside each arc line with SU2 at the same point, and flags DSMC
+  much hotter than SU2 on the supersonic lines. On the scratch runs it gives 5.3× on the
+  installed 24Sep2025 and 1.001 with the temperature fix (n 0.94).
+- **`sample_every`** (`[sparta]`, default 1) is `fix ave/grid`'s Nevery: each dump averages a
+  sample every N steps of the last `average_steps`. Set to 10 for the ASDEX case.
+- **Output alignment:** `output_every` no longer has to divide `hold_steps + adapt_steps` and
+  `run_steps`. `in.sparta` runs to the next multiple of `output_every` before it starts averaging.
+  `in.continue` does the same from whatever step it restarts at (`variable align equal
+  ceil(step/N)*N`, `run ${align} upto`), so a continuation can use new output settings.
 
 ### 2026-12-01: SU2 for the inserted-nozzle argon case; initialization stage; remap fix; solver settings; SPARTA patch corrected
 
@@ -160,7 +228,7 @@ settings, the corrected SPARTA patch and this file (everything after commit 4e3c
   - Limitation: the arc meets the exit plane a few µm below the lip, in near-sonic gas
     (n ≈ 2.5e24 m⁻³); those lines set the smallest DSMC cells and the timestep.
 - **SPARTA bug found and patched** (Findings, SPARTA). Patch in
-  `sparta/patches/sparta-24Sep2025-emit-surf-custom.patch`; the local build and any cluster
+  `Archive/patches/sparta-24Sep2025-emit-surf-custom.patch`; the local build and any cluster
   build need it for arc coupling.
 - **WSL crashed** during an uncapped SPARTA test that emitted millions of particles per step.
   Since then every exploratory run uses `ulimit -v` and `timeout`.
@@ -245,10 +313,25 @@ settings, the corrected SPARTA patch and this file (everything after commit 4e3c
 
 - **`fix emit/surf … custom` segfaults in 24Sep2025:** `Modify::list_init_fixes()` writes into
   `list_custom_surf_changed` without allocating it (or resetting its counter). Fixed upstream on
-  30 Sep 2025 and in the 27Aug2026 release; for 24Sep2025 use
-  `sparta/patches/sparta-24Sep2025-emit-surf-custom.patch` (same change as the official fix), or
+  30 Sep 2025 (so in releases from 27Aug2026, going by the date); for 24Sep2025 use
+  `Archive/patches/sparta-24Sep2025-emit-surf-custom.patch` (ours, same change as the official fix), or
   `…-fixup.patch` on a source patched before 2026-12-01. Also, the doc page names the custom
   attributes `nrho` and `temp`; the code wants `density` and `temperature`.
+- **`fix emit/surf … custom temperature` is ignored in 24Sep2025** for the thermal speed (both
+  the emitted number and the velocities use the mixture's temperature, 273.15 K by default).
+  Fixed upstream Dec 2025 (a6d8d5a): use SPARTA from after that (we use commit `dc8edf99`).
+- **`compute surf` and `fix emit/surf`:** each emitted particle is tallied as leaving the line
+  (negative `nflux`/`mflux`) and each particle removed by `surf_collide vanish` as arriving.
+  `mflux_incident` leaves the emitted ones out; in 24Sep2025 `nflux_incident` counts them too
+  (fixed in master, Nov 2026). Under cell weighting, emitted particles are tallied with a stale
+  weight, in master too (Dec 2026): `compute surf` on an emitting surface reports the wrong
+  emission. The flow is unaffected. A fix (ours) is in `Archive/patches/`, unused.
+- **SPARTA versions and the arc inputs:** 20Jan2025 names `fix emit/surf`'s custom options
+  `nrho` / `temp` (24Sep2025 on: `density` / `temperature`), so the generated inputs don't run
+  there.
+- **Axisymmetric emission positions:** 24Sep2025 places emitted particles uniformly along each
+  line within a cell, not ∝ r. Upstream fixed this in Jul 2026 (5809a27); not ported, as the
+  effect is small at our cell sizes.
 - **Particle counts scale with cell size under radial weighting:** with `global weight cell
   radius` the weight is r × dx, so small cells hold far more particles than a naive flux
   estimate suggests. setup.py's fnum accounts for it; hand-made test inputs must too.
@@ -429,7 +512,8 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
   the background.
 - **Continuations:** the restart holds grid, particles, species, mixtures, global settings and the
   step; `in.continue` redefines the rest, works with a different rank count (`balance rcb cell`),
-  restarts the averages (first dump at the next multiple of `output_every`), and takes one step
+  restarts the averages (it runs without averaging up to the first multiple of `output_every` at
+  or after the restart, since 2026-12-02, so the output settings can change), and takes one step
   before defining the dump (SPARTA dumps on a run's first step when it falls on the interval,
   which would overwrite the last dump with an empty average). Restart files are binary: same kind
   of machine only.
@@ -456,6 +540,8 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 ## Open items
 
 - **Second-order SU2 for the argon case** (see Current status).
+- **Arc near the lip:** DSMC just outside the arc is thinner than SU2 (n 0.3–0.7) and returns
+  less gas, so the net inflow is 2% high. Cells there are ~60× the mean free path.
 - **Particle weights under grid adaptation** (`global weight cell radius/only`; see SPARTA notes).
 - **Axis row of the SPARTA plane inflow 14% high**, unexplained.
 - **DSMC pressure 10–30% below SU2** in the N₂ nozzle's diverging section (x = −34 to −18 mm),
