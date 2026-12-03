@@ -24,9 +24,9 @@ chamb_height_cm = 6.0
 species_file = "n2.species"
 plen_pres_pa = 2.0e5
 plen_temp_K = 300.15
+back_pres_pa = 0.1           # chamber pressure: SU2 outlet, and SPARTA's pump target or reservoir
 
 [su2]
-back_pres_pa = 0.1
 wall_temp_K = 300.15
 faceplate = "wall"
 first_cell_um = 1.0           # cell size at the wall, exit plane and lip
@@ -38,10 +38,24 @@ n_axial_ext = 300             # exit plane -> outlet
 n_radial_ext = 200            # lip -> chamber radius
 iterations = 25000
 
-[sparta]
+# solver and numerics (su2/README.md); the CLI settings SCHEME= LIMITER= override per run
+solver = "navier_stokes"      # laminar NS; or "euler", "sst" (k-omega), "sa"
+scheme = "ROE"                # convective scheme: ROE, HLLC, SLAU2, ... or JST
+limiter = "VENKATAKRISHNAN"   # or BARTH_JESPERSEN (scale-free; docs/development_history.md, Findings: SU2)
+# su2_init ramp (STAGES=su2_init): from rest at the first back pressure, then a restart at each
+# lower one, ending at [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step
+init_coarsen = 4
+init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa
+init_cfl_max = [20, 50, 100]                       # per step; the last value repeats
+init_iterations = 20000                            # per step, or a list
+
+[handoff]
+coupling = "plane"            # "plane" (x_couple_D) or "arc" (the Kn_GLL contour, for breakdown outside the nozzle)
 x_couple_D = 10               # forced, in throat diameters (5 mm); "auto" = couple_margin_D upstream of axis Kn_GLL breakdown
 # couple_margin_D = 1          # with "auto": how far upstream of breakdown, in throat diameters
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
+
+[sparta]
 base_grid = [200, 100]
 cells_per_mfp = 3
 ppc_target = 20
@@ -49,3 +63,4 @@ hold_steps = 25000            # transient hold before averaging; then the grid a
 # image_every = 500           # pictures of the hold (log10 density) every this many steps
 fnum = "auto"
 timestep_s = "auto"
+sample_every = 10             # sample the averages every 10 steps (default 1)

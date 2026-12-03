@@ -52,8 +52,37 @@ TARGET=2000000 STAGES=sparta_restart bash run_case.sh               # continue t
 bash sparta/to_paraview.sh runs/<name>/sparta
 ```
 
-Under PBS: `qsub -v CASE=my_case.toml,STAGES="handoff sparta_setup sparta" run_case.sh` (set the
-cores and walltime in the `#PBS` lines).
+### On a cluster (PBS)
+
+Set up and check each stage on your PC; run the long solves on the cluster with `hpc.sh`, which
+copies run folders there and back over ssh and submits `run_case.sh` with `qsub`.
+
+Once per cluster:
+1. Clone this repository there. Build SPARTA, and SU2 if you'll run it there
+   ([sparta/README.md](sparta/README.md#sparta-version)).
+2. There, `cp hpc_env.sh.example hpc_env.sh` and check it (modules, solver paths, the runs
+   folder; written for UNSW Katana). `run_case.sh` sources it in every job. The solver stages
+   need only Python ≥ 3.11 there, no packages.
+3. Here, put the ssh address and the cluster's repo and runs folders in `hpc_remote.sh` (ignored
+   by git; or at the top of `hpc.sh`), and check: `bash hpc.sh check`.
+
+Then, e.g. for a SPARTA run:
+
+```bash
+STAGES=sparta_setup bash run_case.sh            # here: set up, read setup.log
+bash hpc.sh push $CASE sparta                   # copy runs/<name>/sparta to the cluster
+bash hpc.sh submit $CASE sparta -- -l walltime=06:00:00
+bash hpc.sh status                              # Q = queued, R = running
+bash hpc.sh log $CASE sparta                    # the end of the solver log there
+bash hpc.sh pull $CASE sparta                   # results back (not the restart files or images)
+```
+
+SU2 the same way: `push $CASE su2`, then e.g. `submit $CASE su2_restart MUSCL=YES SU2_ITER=40000`,
+`pull $CASE su2`, check convergence and run the handoff here. `submit` sends the case file with the
+job, so the cluster uses your current settings; the cluster's repo must still be at the same commit
+for `run_case.sh` itself (`check` compares). Defaults for `qsub` (cores, memory, walltime, e-mail)
+are in `hpc_remote.sh`; anything after `--` is added to them. `DRY_RUN=1` prints the commands
+without running them.
 
 **Check before moving on:**
 1. **SU2 converged:** the inlet mass flow has stopped changing and the CFL isn't stuck at 0.5

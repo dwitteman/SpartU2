@@ -1,6 +1,6 @@
 # Example case: conical converging-diverging nozzle, nitrogen, into a chamber at .125 pa, viewing a 12x6cm region.
 # The nozzle dimensions are illustrative; replace them with the real nozzle.
-#   python su2/setup.py examples/cd_nozzle_d2.toml
+#   CASE=examples/cd_n2_4kpa_0p125pa.toml STAGES=su2_init bash run_case.sh   (then README.md)
 
 [case]
 name = "cd_n2_4kpa_0p125pa"
@@ -24,9 +24,9 @@ chamb_height_cm = 6.0
 species_file = "n2.species"
 plen_pres_pa = 4225
 plen_temp_K = 293.15
+back_pres_pa = 0.125           # chamber pressure: SU2 outlet, and SPARTA's pump target or reservoir
 
 [su2]
-back_pres_pa = 0.125
 wall_temp_K = 293.15
 faceplate = "wall"
 first_cell_um = 2.0           # radial cell at the wall and the lip
@@ -44,17 +44,34 @@ lip_relax_x = [0.02, 0.1, 0.3, 1.0]           # stations, fractions of the chamb
 lip_relax_cell_um = [1.0, 10.0, 50.0, 100.0]  # radial cell at the lip line at each station
 iterations = 250000
 
-[sparta]
+# solver and numerics (su2/README.md); the CLI settings SCHEME= LIMITER= override per run
+solver = "navier_stokes"      # laminar NS; or "euler", "sst" (k-omega), "sa"
+scheme = "ROE"                # convective scheme: ROE, HLLC, SLAU2, ... or JST
+limiter = "VENKATAKRISHNAN"   # or BARTH_JESPERSEN (scale-free; docs/development_history.md, Findings: SU2)
+# su2_init ramp (STAGES=su2_init): from rest at the first back pressure, then a restart at each
+# lower one, ending at [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step
+init_coarsen = 4
+init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa
+init_cfl_max = [20, 50, 100]                       # per step; the last value repeats
+init_iterations = 20000                            # per step, or a list
+
+[handoff]
+coupling = "plane"            # "plane" (x_couple_D) or "arc" (the Kn_GLL contour, for breakdown outside the nozzle)
 x_couple_D = "auto"           # couple_margin_D upstream of breakdown, inside the nozzle if it happens there; or a number of D from the exit
 # couple_margin_D = 1          # with "auto": how far upstream of breakdown, in throat diameters
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
+
+[sparta]
 base_grid = [200, 100]
 cells_per_mfp = 3
 ppc_target = 20
-hold_steps = 440000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
+hold_steps = 440000           # transient hold (~ one box transit) before the adaptation phase
+adapt_steps = 20000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
+adapt_cycles = 4              # 4 x 5000 steps; the grid stops changing after a few (ID bits cap the levels)
 run_steps = 500000             # averaged run after the hold
-output_every = 20000          # flow dump interval; must divide hold_steps and run_steps
-average_steps = 20000
+output_every = 20000          # flow dump interval (dumps fall on multiples of it, from step 0)
+average_steps = 20000         # steps averaged per dump (<= output_every)
+sample_every = 10             # sample the averages every 10 steps (default 1)
 restart_every = 50000         # restart file interval
 image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 fnum = "auto"
@@ -62,6 +79,5 @@ timestep_s = "auto"
 # chamber pressure (sparta/README.md, "Chamber pressure and background gas"):
 chamber = "pump"                 # Bi et al.: diffuse chamber walls that remove a share of the hits
 pump_pres_pa = 0.125             #   target pressure (sets the share from the SU2 mass flow), or pump_fraction = 0.12
-# chamber = "reservoir"          # or: hold the chamber at a set background pressure and gas
- #background_pres_pa = 0.125
- #background_gas = { n2 = 1.0 }  #   default: the beam gas (tracked separately as N2bg)
+# chamber = "reservoir"          # or: hold the chamber at [gas] back_pres_pa, with [gas]
+#                                #   background_gas = { n2 = 1.0 } (default: the beam gas, tracked as N2bg)

@@ -362,7 +362,9 @@ dimension       2
 boundary        {bnd}
 create_box      {xlo:.10g} {xhi:.10g} {ylo:.10g} {yhi:.10g} -0.5 0.5
 # gridcut 0: each rank keeps only its own cells and their neighbours, not a copy of the
-# whole grid (the default -1). Needs the clumped assignment that balance_grid rcb gives.
+# whole grid (the default -1). Needs the clumped assignment that balance_grid rcb gives:
+# SPARTA (Nov 2026 on) warns after read_grid that it could not acquire ghost cells because the
+# partition is not clumped; the balance_grid right after it fixes that.
 global          gridcut 0.0
 read_grid       grid.sparta custom lambda float 0 custom su2_nrho float 0
 balance_grid    rcb cell
@@ -617,6 +619,7 @@ def _housekeeping(restart_every, nlog) -> str:
     return f"""\
 stats           {nlog}
 stats_style     step cpu np nattempt ncoll
+stats_modify    flush yes          # write each stats line to the log at once (tail -f shows progress)
 fix             lb balance {max(nlog * 2, 1)} 1.1 rcb part
 restart         {restart_every} restart.*.sparta
 """
@@ -733,7 +736,9 @@ dimension       2
 boundary        {bnd}
 create_box      {xlo:.10g} {xhi:.10g} {ylo:.10g} {yhi:.10g} -0.5 0.5
 # gridcut 0: each rank keeps only its own cells and their neighbours, not a copy of the
-# whole grid (the default -1). Needs the clumped assignment that balance_grid rcb gives.
+# whole grid (the default -1). Needs the clumped assignment that balance_grid rcb gives:
+# SPARTA (Nov 2026 on) warns after read_grid that it could not acquire ghost cells because the
+# partition is not clumped; the balance_grid right after it fixes that.
 global          gridcut 0.0
 read_grid       grid.sparta custom lambda float 0 custom su2_nrho float 0
 balance_grid    rcb cell

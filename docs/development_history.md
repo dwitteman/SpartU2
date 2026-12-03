@@ -121,6 +121,25 @@ after c8d321d).
   installed 24Sep2025 and 1.001 with the temperature fix (n 0.94).
 - **`sample_every`** (`[sparta]`, default 1) is `fix ave/grid`'s Nevery: each dump averages a
   sample every N steps of the last `average_steps`. Set to 10 for the ASDEX case.
+- **Cluster setup:** `hpc_env.sh.example` is now a working template for UNSW Katana:
+  - modules `gcc/12.2.0`, `mpi/4.1.4`, `python/3.11` (`run_case.sh` needs Python ≥ 3.11 in
+    every stage, to read the case file);
+  - the venv if there is one;
+  - `SPARTA` from `/srv/scratch/$USER/sparta`;
+  - `RUNS` on scratch;
+  - `OMP_NUM_THREADS=1`;
+  - a warning if a solver is missing.
+
+  `run_case.sh` now starts its log with the runs folder, the MPI launcher and the solver paths it
+  uses. The README has an "On a cluster (PBS)" section: copy the run folders over (`runs/` isn't
+  in git), then `qsub -l … -v CASE=…,STAGES=sparta run_case.sh` from the repo root.
+- **`hpc.sh` (2026-12-03):** set up and check each stage on the PC, run the long solves on Katana.
+  `push` / `pull` copy run folders over ssh with rsync (pull skips SPARTA restart files and hold
+  images unless `--all`), `submit` sends the case file along and runs `qsub run_case.sh` in the
+  cluster's repo with `RUNS` set, `status` and `log` look in from the PC, and `check` compares the
+  commits on both sides. One ssh login is reused for 10 minutes (ControlMaster). The address and
+  paths live in `hpc_remote.sh` (ignored by git). Katana: repo and runs in /srv/scratch/<zID>
+  (`SpartU2`, `SpartU2_runs`), SU2 in ~/software/su2, no gmsh module, so meshing stays on the PC.
 - **Output alignment:** `output_every` no longer has to divide `hold_steps + adapt_steps` and
   `run_steps`. `in.sparta` runs to the next multiple of `output_every` before it starts averaging.
   `in.continue` does the same from whatever step it restarts at (`variable align equal

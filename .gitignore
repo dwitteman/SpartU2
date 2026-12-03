@@ -11,5 +11,6 @@ __pycache__/
 
 # per-machine environment for run_case.sh (hpc_env.sh.example is the template)
 /hpc_env.sh
+/hpc_remote.sh
 *:Zone.Identifier
 /log.sparta

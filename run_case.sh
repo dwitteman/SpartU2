@@ -3,6 +3,8 @@
 #
 # PBS:    qsub -v CASE=examples/cd_nozzle_n2.toml run_case.sh
 #         qsub -v CASE=examples/cd_nozzle_n2.toml,STAGES="handoff sparta_setup sparta" run_case.sh
+#         (from the repo root; the #PBS lines below are defaults: override them when submitting,
+#         e.g. qsub -l select=1:ncpus=32:mpiprocs=32:mem=16gb -l walltime=04:00:00 -M <email> -m abe ...)
 # Local:  CASE=examples/cd_nozzle_n2.toml STAGES="handoff sparta_setup" NP=18 bash run_case.sh
 #
 # Stages, run in the order listed in STAGES (default: su2_setup su2 handoff sparta_setup sparta):
@@ -74,6 +76,9 @@ RUNS=${RUNS:-runs}
 PY=${PY:-python3}
 SU2_CFD=${SU2_CFD:-SU2_CFD}
 SPARTA=${SPARTA:-spa_mpi}
+# what this run uses, at the top of the log (a job's log shows what hpc_env.sh gave it)
+echo "runs: $RUNS | $MPIRUN | SPARTA: $(command -v "$SPARTA" || echo "$SPARTA (not found)") |" \
+     "SU2: $(command -v "$SU2_CFD" || echo "$SU2_CFD (not found)") | Python: $(command -v "$PY" || echo "$PY (not found)")"
 
 # case_value SECTION KEY DEFAULT: a value from the case file
 case_value() {
