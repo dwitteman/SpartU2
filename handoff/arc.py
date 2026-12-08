@@ -21,9 +21,12 @@ The arc is star-shaped about the exit centre, so it never crosses itself. It end
 plane at or below the lip; if it reaches x = 0 below the lip, the rest of the exit plane up to
 the lip is part of it too.
 
-Each line of the arc carries the SU2 state at its middle (n, u, v, T). SPARTA emits from it
-with fix emit/surf (a one-sided Maxwellian through each line) and removes any particle that hits
-it from the DSMC side, just as the open xlo face does for a plane.
+Breakdown inside the nozzle: when the gas at the exit centre is already past the contour level
+(a low-pressure nozzle whose boundary layer fills the diverging section), the continuum region
+is a core along the axis that ends upstream of the exit. The arc then runs from the core's tip
+on the axis back along it to where the contour meets the nozzle wall (build_inner_arc, traced on
+radial lines, as the core is too thin for rays). The SU2 region is the core and the nozzle
+upstream of it; the DSMC domain is the rest of the nozzle, with its wall, and the chamber.
 """
 from pathlib import Path
 
@@ -38,15 +41,16 @@ SMOOTH = 5        # median filter over this many neighbouring rays (odd; 1 = non
 COLUMNS = ("x1", "r1", "x2", "r2", "nrho", "u", "v", "T", "un", "rho")
 
 
-def ray_breakdown(field, kn, thr, theta, s_max, n_along=N_ALONG):
-    """(s_b, hit): distance from the exit centre along each ray to the first Kn_GLL >= thr
-    (linear in log Kn between samples), and whether it was found before s_max (s_b = s_max if not)."""
+def ray_breakdown(field, kn, thr, theta, s_max, n_along=N_ALONG, x0=0.0):
+    """(s_b, hit): distance from the origin (x0, 0) (default the exit centre) along each ray to the
+    first Kn_GLL >= thr (linear in log Kn between samples), and whether it was found before s_max
+    (s_b = s_max if not)."""
     s_b = np.asarray(s_max, float).copy()
     hit = np.zeros(len(theta), bool)
     frac = np.concatenate([[0.0], np.geomspace(1e-4, 1.0, n_along)])
     for i, (t, sm) in enumerate(zip(theta, s_max)):
         s = frac * sm
-        k = np.nan_to_num(field.interpolate(kn, np.column_stack([s * np.cos(t), s * np.sin(t)])), nan=0.0)
+        k = np.nan_to_num(field.interpolate(kn, np.column_stack([x0 + s * np.cos(t), s * np.sin(t)])), nan=0.0)
         over = np.nonzero(k >= thr)[0]
         if not len(over):
             continue
@@ -71,7 +75,9 @@ def _median(a, n):
 
 def build_arc(field, kn, thr, R_exit, Lx, Rext, kn_factor=1.0, axis_deg=3.0, n_rays=N_RAYS, smooth=SMOOTH):
     """The arc: dict with pts (M, 2) [x, r] from the axis to the lip corner (0, R_exit), the ray
-    angles theta and the breakdown distances s_b along them (of the contour kn_factor * thr)."""
+    angles theta and the breakdown distances s_b along them (of the contour kn_factor * thr), and
+    end = "lip". If the exit centre is already past the contour, the arc inside the nozzle instead
+    (build_inner_arc: from the core's tip on the axis to the nozzle wall, end = "wall")."""
     if not 0 < kn_factor <= 1:
         die("handoff.arc_kn_factor must be in (0, 1]: the arc sits on the Kn_GLL = factor x threshold contour")
     level = kn_factor * thr
@@ -86,8 +92,7 @@ def build_arc(field, kn, thr, R_exit, Lx, Rext, kn_factor=1.0, axis_deg=3.0, n_r
         i_ref = int(np.argmax(~near))
         s_b[near], hit[near] = s_b[i_ref], hit[i_ref]
     if s_b[0] == 0:
-        die(f"Kn_GLL >= {level:g} already at the centre of the exit plane: the arc needs a continuum "
-            f"core there (use coupling = \"plane\" with a plane inside the nozzle)")
+        return build_inner_arc(field, kn, level, smooth=smooth)
     miss = ~hit[:-1]  # the exit-plane ray may reach the lip without breaking down
     if miss.any():
         die(f"Kn_GLL stays below {level:g} out to the chamber boundary along {int(miss.sum())} rays "
@@ -101,11 +106,98 @@ def build_arc(field, kn, thr, R_exit, Lx, Rext, kn_factor=1.0, axis_deg=3.0, n_r
     if pts[-1, 1] < R_exit * (1 - 1e-9):
         pts = np.vstack([pts, [0.0, R_exit]])  # the rest of the exit plane, up to the lip
     keep = np.concatenate([[True], np.hypot(*np.diff(pts, axis=0).T) > 1e-9 * R_exit])
-    return dict(pts=pts[keep], theta=theta, s_b=s_b, level=level)
+    return dict(pts=pts[keep], theta=theta, s_b=s_b, level=level, end="lip")
+
+
+AXIS_FRAC = 0.05  # inner arc: radial lines start this fraction of the wall radius off the axis
+
+
+def _line_breakdown(field, kn, level, x, axis_frac=AXIS_FRAC, n=600):
+    """Along radial lines at each x, from axis_frac x the wall radius out to the wall: (r_b, hit,
+    r_wall), the first radius where Kn_GLL >= level (linear in log Kn between samples), whether
+    there is one, and the wall radius. r_b = r_wall where there is none."""
+    x = np.atleast_1d(np.asarray(x, float))
+    r_wall = field.r_top(x)
+    f = np.unique(np.concatenate([np.linspace(axis_frac, 1, n), axis_frac + (1 - axis_frac) * np.geomspace(1e-4, 1, n // 2),
+                                  1 - (1 - axis_frac) * np.geomspace(1e-6, 1, n // 2)]))
+    f = np.clip(f, axis_frac, 1 - 1e-7)
+    R = r_wall[:, None] * f[None, :]
+    X = np.broadcast_to(x[:, None], R.shape)
+    k = np.nan_to_num(field.interpolate(kn, np.column_stack([X.ravel(), R.ravel()])), nan=0.0).reshape(R.shape)
+    over = k >= level
+    hit = over.any(axis=1)
+    r_b = r_wall.copy()
+    for i in np.nonzero(hit)[0]:
+        j = int(np.argmax(over[i]))
+        if j == 0:
+            r_b[i] = R[i, 0]
+            continue
+        k0, k1 = k[i, j - 1], k[i, j]
+        w = np.log(level / k0) / np.log(k1 / k0) if 0 < k0 < k1 else 1.0
+        r_b[i] = R[i, j - 1] + float(np.clip(w, 0.0, 1.0)) * (R[i, j] - R[i, j - 1])
+    return r_b, hit, r_wall
+
+
+def _bisect_x(pred, lo, hi, iters=40):
+    """x in [lo, hi] where pred turns from False (at lo) to True (at hi)."""
+    for _ in range(iters):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if pred(mid) else (mid, hi)
+    return 0.5 * (lo + hi)
+
+
+def build_inner_arc(field, kn, level, axis_frac=AXIS_FRAC, smooth=SMOOTH):
+    """The arc when the breakdown is inside the nozzle (Kn_GLL >= level at the exit centre): the
+    contour around the continuum core, from its tip on the axis back to where it meets the nozzle
+    wall, traced on radial lines at the SU2 axis stations. Same dict as build_arc, end = "wall".
+
+    The core is long and thin (a few degrees wide seen from any point on the axis), so it is
+    traced along x rather than with rays. Lines start axis_frac x the wall radius off the axis, which
+    skips SU2's axis density spike as the rays' axis_deg does; the tip is where Kn_GLL reaches the
+    level at that radius. The contour must cross each line between the wall end and the tip once."""
+    from handoff.breakdown_2d import stations
+    xs = stations(field, 4000)
+    xs = xs[xs < 0]
+    if not len(xs):
+        die("the breakdown is at the exit centre but the SU2 domain has no nozzle to trace it back into")
+    r_b, hit, r_wall = _line_breakdown(field, kn, level, xs, axis_frac)
+    core = r_b > axis_frac * r_wall * (1 + 1e-6)  # the line breaks down off the axis row: the core is below
+    full = hit & ~core                            # broken down from the axis row out: past the core's tip
+    if full[0] or hit[0]:
+        die(f"Kn_GLL >= {level:g} already on the nozzle inlet section: SU2 has no continuum region to hand "
+            f"off from; the DSMC domain would have to include the whole nozzle")
+    i_meet = int(np.argmax(hit))                       # first line that breaks down: the wall end is before it
+    i_tip = int(np.argmax(full)) if full.any() else len(xs)
+    if i_tip <= i_meet:
+        die(f"the Kn_GLL = {level:g} contour reaches the axis where it meets the wall: there is no core to "
+            f"follow; use coupling = \"plane\"")
+    if not hit[i_meet:i_tip].all():
+        gap = xs[i_meet:i_tip][~hit[i_meet:i_tip]]
+        die(f"the Kn_GLL = {level:g} contour leaves the core open to the wall again (x = {gap.min() * 1e3:.4g} to "
+            f"{gap.max() * 1e3:.4g} mm): the arc cannot follow it; use coupling = \"plane\"")
+    if i_tip == len(xs):
+        die("the continuum core reaches the nozzle exit while the exit centre is broken down: check the SU2 solution")
+
+    def breaks(x):
+        return bool(_line_breakdown(field, kn, level, [x], axis_frac)[1][0])
+
+    def past_tip(x):
+        rb, h, rw = _line_breakdown(field, kn, level, [x], axis_frac)
+        return bool(h[0] and rb[0] <= axis_frac * rw[0] * (1 + 1e-6))
+
+    x_meet = _bisect_x(breaks, xs[i_meet - 1], xs[i_meet])
+    x_tip = _bisect_x(past_tip, xs[i_tip - 1], xs[i_tip])
+    x_in = xs[i_meet:i_tip]
+    r_in = _median(r_b[i_meet:i_tip], smooth)
+    rw_meet = float(field.r_top([x_meet])[0])
+    # from the tip on the axis, upstream along the core, to the wall
+    pts = np.vstack([[x_tip, 0.0], np.column_stack([x_in[::-1], r_in[::-1]]), [x_meet, rw_meet]])
+    keep = np.concatenate([[True], np.hypot(*np.diff(pts, axis=0).T) > 1e-9 * rw_meet])
+    return dict(pts=pts[keep], level=level, end="wall", x_tip=x_tip, x_meet=x_meet)
 
 
 def segment_states(field, gas, pts):
-    """Per arc line (pts[i] -> pts[i+1], from the axis to the lip): ends, the SU2 state at its
+    """Per arc line (pts[i] -> pts[i+1], from the axis to the lip or the nozzle wall): ends, the SU2 state at its
     middle, the normal velocity into the DSMC side and the annulus area it sweeps."""
     a, b = pts[:-1], pts[1:]
     mid = 0.5 * (a + b)
@@ -128,7 +220,8 @@ def arc_flows(seg, mass):
 
 
 def write_arc(path, seg, header=""):
-    """arc.csv: one row per arc line, from the axis to the lip (read by sparta/setup.py)."""
+    """arc.csv: one row per arc line, from the axis to the lip or the nozzle wall (read by
+    sparta/setup.py)."""
     data = np.column_stack([seg[k] for k in COLUMNS])
     head = "".join(f"{h}\n" for h in header.splitlines()) + ",".join(COLUMNS)
     np.savetxt(path, data, delimiter=",", header=head, comments="# ", fmt="%.10g")

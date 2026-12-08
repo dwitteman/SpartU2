@@ -16,7 +16,7 @@ python handoff/handoff.py my_case.toml --runs /scratch/runs
 |---|---|
 | `handoff.toml` | the coupling surface, Kn there, SU2 net and emitted mass flows, the SU2 file used (read by `sparta/setup.py`) |
 | `inflow.sparta` | plane: SU2 n, velocity and T on the plane (`fix emit/face/file` table) |
-| `arc.csv` | arc: one row per arc line from the axis to the lip, with the SU2 state at its middle |
+| `arc.csv` | arc: one row per arc line from the axis to the lip (or the nozzle wall), with the SU2 state at its middle |
 | `report.txt`, `report.png` | checks and plots (below) |
 | `kn_profile.csv` | x [m], x/D and the breakdown module's Kn along x |
 
@@ -30,6 +30,14 @@ python handoff/handoff.py my_case.toml --runs /scratch/runs
   along rays from the exit centre, from the axis to the lip. The SU2 region inside it is left out
   of DSMC, so dense near-exit gas is not simulated twice. The DSMC box becomes the whole chamber.
   Needs a recent SPARTA ([sparta/README.md](../sparta/README.md#sparta-version)).
+  - **Breakdown inside the nozzle:** if the gas at the exit centre is already past the contour
+    level (a low-pressure nozzle whose boundary layer fills the diverging section), the continuum
+    region is a core along the axis that ends before the exit. The arc then runs around that core,
+    from its tip on the axis back to where the contour meets the nozzle wall, traced on radial
+    lines (the core is too thin for rays; lines start 5% of the wall radius off the axis, which
+    skips the axis density spike as `arc_axis_deg` does). The DSMC domain is the rest of the
+    nozzle, with its wall, and the chamber. Expect the subsonic check below to fail there: inside
+    a nozzle the core is often subsonic, and the arc runs along the flow rather than across it.
 
 **Breakdown modules** (`breakdown_module`, for the plane):
 
@@ -55,6 +63,7 @@ plane.
 | SPARTA's one-sided emission < 1.5× the SU2 net flow | a dense background sits on the plane |
 | arc: ≤ 5% of its mass flow through lines over 1.5× the contour level | the arc cuts through broken-down gas: lower `arc_kn_factor` |
 | arc: ≤ 2% of the net mass flow crossing back into SU2 | gas flowing back through the arc is lost in SPARTA |
+| arc: ≤ 10% of the mass flow out of SU2 crossing at a normal Mach number below 1 | one-way coupling assumes the DSMC gas cannot affect SU2; across subsonic lines it can, so the SU2 state handed off there is not reliable |
 | state physical (n ≥ 0, T > 1 K) | bad SU2 solution |
 
 The orange contour may run back along the axis: that is SU2's axis density artefact, which the
@@ -98,6 +107,6 @@ Copy `breakdown_gll.py` or `breakdown_2d.py`, change the calculation, and select
 | File | Contents |
 |---|---|
 | `handoff.py` | entry point: profile, plane or arc, inflow, report; `read_handoff` |
-| `arc.py` | the arc: ray search, SU2 state per line, mass flows, `arc.csv` |
+| `arc.py` | the arc: ray search (or, inside the nozzle, the core traced on radial lines), SU2 state per line, mass flows, `arc.csv` |
 | `breakdown_gll.py`, `breakdown_2d.py` | the breakdown modules |
 | `report.py` | `report.txt`, `report.png` |

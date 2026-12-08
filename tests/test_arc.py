@@ -105,3 +105,95 @@ def test_arc_inputs_use_the_body_surface_and_emit_from_it():
     assert "read_surf" not in cont and "group" not in cont  # surfaces and groups come from the restart
     assert "surf_modify     arc collide arc" in cont and "emit/surf gas arc" in cont
     assert "compute         arcflux" not in run + cont  # no SPARTA-side arc tallies (sparta/arc_check.py instead)
+
+
+# ---- breakdown inside the nozzle: the arc around the continuum core, ending on the wall ----------
+RT, XM, XT, XC = 0.5e-3, -8e-3, -2e-3, 2e-3  # tube radius, contour meets the wall, its tip, chamber end
+
+
+def nozzle_field():
+    """A straight tube x < 0 (and a stub of chamber beyond, same radius) whose Kn_GLL = THR contour
+    is the cone r = g(x) from the wall at XM to the axis at XT; broken down everywhere past XT,
+    continuum across the whole section before XM. Gas flows along +x at U."""
+    x, y = np.meshgrid(np.linspace(-12e-3, XC, 351), np.linspace(0, RT, 101), indexing="ij")
+    xy = np.column_stack([x.ravel(), y.ravel()])
+    g = RT * (XT - xy[:, 0]) / (XT - XM)
+    kn = np.where(g > 0, THR * xy[:, 1] / np.maximum(g, 1e-30), 2 * THR)
+    n = len(xy)
+    f = Su2Field.from_arrays(xy, dict(rho=np.full(n, RHO), T=np.full(n, 50.0), u=np.full(n, U), v=np.zeros(n)))
+    return f, kn
+
+
+def test_inner_arc_follows_the_core_from_its_tip_to_the_wall():
+    f, kn = nozzle_field()
+    a = harc.build_arc(f, kn, THR, RT, XC, RT, smooth=1)   # exit centre broken down: goes inside
+    p = a["pts"]
+    assert a["end"] == "wall"
+    # the lines start AXIS_FRAC of the radius off the axis, so the tip is where g reaches that
+    x_tip = XT - harc.AXIS_FRAC * (XT - XM)
+    assert p[0] == pytest.approx([x_tip, 0.0], abs=5e-3 * RT)             # tip, on the axis (grid: 0.08 RT)
+    assert p[-1] == pytest.approx([XM, RT], abs=2e-3 * RT)                # on the wall where Kn reaches it
+    g = RT * (XT - p[1:-1, 0]) / (XT - XM)
+    assert p[1:-1, 1] == pytest.approx(g, abs=5e-3 * RT)                  # on the contour in between
+    assert (np.diff(p[:, 0]) < 0).all()                                   # tip -> wall, upstream
+    seg = harc.segment_states(f, D2, p)
+    # the DSMC gas is outside the core: normals point away from the axis (and downstream at the tip)
+    assert (seg["un"][1:] >= 0).all()
+    # all the gas leaving the core crosses its sides and tip: the tube's mass flow
+    fl = harc.arc_flows(seg, D2.mass)
+    assert fl["mdot_net"] == pytest.approx(RHO * U * np.pi * RT**2, rel=0.02)
+
+
+def test_inner_arc_refuses_a_contour_it_cannot_follow():
+    f, kn = nozzle_field()
+    with pytest.raises(SystemExit, match="nozzle inlet"):                  # nothing continuum to start from
+        harc.build_inner_arc(f, np.full(len(kn), 2 * THR), THR)
+    gap = (f.xy[:, 0] > -5e-3) & (f.xy[:, 0] < -4e-3)                      # the core opens to the wall again
+    with pytest.raises(SystemExit, match="open to the wall"):
+        harc.build_inner_arc(f, np.where(gap, 0.0, kn), THR)
+
+
+def test_inner_body_outline_holds_the_core_and_the_nozzle_upstream(tmp_path):
+    f, kn = nozzle_field()
+    seg = harc.segment_states(f, D2, harc.build_arc(f, kn, THR, RT, XC, RT, smooth=1)["pts"])
+    x_end = seg["x2"][-1]
+    wall = (np.linspace(x_end, 0.0, 6), np.full(6, RT))
+    x_back = x_end - RT
+    box = (x_back, LX, 0.0, REXT)
+    pts, types, custom = ssurf.arc_body(seg, RT, x_back, box, wall=wall)
+    n_arc = len(seg["x1"])
+    assert types[:n_arc] == [ssurf.ARC] * n_arc and set(types[n_arc:]) == {ssurf.WALL}
+    inside = ssurf.polygon_test(pts)
+    xm = 0.5 * (XM + XT)
+    g = RT * (XT - xm) / (XT - XM)
+    assert inside(xm, 0.5 * g) and inside(x_end - 0.2 * RT, 0.5 * RT)  # the core; the nozzle upstream of the arc
+    assert inside(xm, 2 * RT)                                            # the nozzle body
+    assert not inside(xm, 0.5 * (g + RT))                                # DSMC gas between the core and the wall
+    assert not inside(0.5 * XT, 0.1 * RT) and not inside(1e-3, 2 * RT)   # past the tip; the chamber
+    # SPARTA's outward normal z x (p2 - p1) of every line inside the box points into the gas
+    P = np.asarray(pts)
+    a, b = P, np.roll(P, -1, axis=0)
+    mid, d = 0.5 * (a + b), b - a
+    nrm = np.column_stack([-d[:, 1], d[:, 0]]) / np.hypot(d[:, 0], d[:, 1])[:, None]
+    inbox = (mid[:, 0] > box[0]) & (mid[:, 0] < box[1]) & (mid[:, 1] > box[2]) & (mid[:, 1] < box[3])
+    eps = 1e-3 * RT
+    assert not inside(*(mid[inbox] + eps * nrm[inbox]).T).any()
+    assert inside(*(mid[inbox] - eps * nrm[inbox]).T).all()
+    with pytest.raises(SystemExit, match="wall profile"):
+        ssurf.arc_body(seg, RT, x_back, box)
+    with pytest.raises(SystemExit, match="inserted nozzle"):
+        ssurf.arc_body(seg, RT, x_back, box, R_o=2 * RT, wall=wall)
+
+
+@pytest.mark.parametrize("u, flagged", [(1500.0, False), (100.0, True)])
+def test_report_flags_gas_leaving_the_arc_subsonically(u, flagged):
+    from handoff import report
+    f, kn = field()
+    a = harc.build_arc(f, kn, THR, R, LX, REXT, smooth=1)
+    seg = harc.segment_states(f, D2, a["pts"])
+    seg["un"] = seg["un"] * u / U  # D2 at 50 K: sound speed ~540 m/s
+    flows = harc.arc_flows(seg, D2.mass)
+    stub = dict(xs=np.array([0.0, 1.0]), mdot=np.full(2, flows["mdot_net"]), i0=0)
+    chk = report.arc_checks(stub, dict(seg=seg, level=THR), flows, THR, np.zeros(len(seg["un"])), D2)
+    sub = [(ok, m) for ok, m in chk if "normal Mach" in m]
+    assert len(sub) == 1 and bool(sub[0][0]) == (not flagged), sub

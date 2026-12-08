@@ -6,7 +6,7 @@ Pools the flow dumps from --from on (all of them by default), takes the cell nea
 --probe-um outside the middle of each arc line, and compares its beam-gas density, temperature and
 velocity across the line with SU2's at the same point (from the SU2 solution the handoff used;
 without it, the SU2 state at the line's middle, from arc.csv). Prints the comparison for the
-whole arc and for stretches of it from the axis to the lip, with the SU2 mass flow through each
+whole arc and for stretches of it from the axis to the lip (or the nozzle wall), with the SU2 mass flow through each
 and what SPARTA emits for it: the one-sided flux of the SU2 state, whose excess over SU2's net
 flow is SU2's own backflow, which the DSMC gas should send back to the arc (where it is removed).
 
@@ -16,7 +16,7 @@ matches SU2 within a few percent (n 0.93-0.98, T within ~2 K). Near the lip DSMC
 supersonic lines, flagged with !!, means the SPARTA build emits at the wrong temperature: SPARTA
 before Dec 2025 (24Sep2025 and older) ignores the lines' temperature and emits at 273.15 K.
 
-Writes arc_check.csv in the run directory, one row per arc line (axis to lip).
+Writes arc_check.csv in the run directory, one row per arc line (axis to lip or wall).
 """
 import argparse
 import re
@@ -47,15 +47,13 @@ def one_sided(n, un, T, m):
 
 
 def outward_normals(arc):
-    """Unit normal of each arc line pointing into the DSMC gas (away from the exit centre; +x for
-    the strip on the exit plane), and the lines' middles."""
+    """Unit normal of each arc line pointing into the DSMC gas, and the lines' middles. The lines
+    run from the axis to the lip (or, for an arc inside the nozzle, to its wall) with the DSMC gas
+    on the right, as handoff/arc.py writes them; the normal is the same as its un."""
     dx, dr = arc["x2"] - arc["x1"], arc["r2"] - arc["r1"]
     L = np.hypot(dx, dr)
     nrm = np.column_stack([dr, -dx]) / L[:, None]
     mid = np.column_stack([(arc["x1"] + arc["x2"]) / 2, (arc["r1"] + arc["r2"]) / 2])
-    on_plane = np.isclose(mid[:, 0], 0.0, atol=1e-3 * L.max())
-    flip = np.where(on_plane, nrm[:, 0] < 0, (nrm * mid).sum(1) < 0)
-    nrm[flip] *= -1
     return nrm, mid
 
 
@@ -183,7 +181,7 @@ def report(r) -> str:
 def write_csv(r, path):
     L = r["lines"]
     keys = ("x", "r", "su2_net", "emitted", "px", "pr", "n_su2", "n_dsmc", "T_su2", "T_dsmc", "un_su2", "un_dsmc")
-    head = (f"# Written by sparta/arc_check.py: one row per arc line, axis to lip; flow dumps {r['steps'][0]} to "
+    head = (f"# Written by sparta/arc_check.py: one row per arc line, axis to lip or wall; flow dumps {r['steps'][0]} to "
             f"{r['steps'][-1]}.\n# x, r: line middle [m]; su2_net, emitted: SU2 mass flow through the line and the "
             f"one-sided flux SPARTA emits [kg/s];\n# px, pr: the point outside the line where DSMC ({r['beam']}) "
             f"and SU2 are compared: n [1/m3], T [K], un [m/s].\n" + ",".join(keys))

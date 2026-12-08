@@ -59,8 +59,8 @@ init_iterations = [20000, 20000, 20000, 20000, 40000]
 
 [handoff]
 coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
-# arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
-x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
+arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
+#x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
 breakdown_thresh_kn = 0.05                  #gll knudsen number 
 

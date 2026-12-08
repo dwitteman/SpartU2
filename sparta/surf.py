@@ -82,7 +82,7 @@ WALL, ARC = 1, 2  # surface types in body.surf
 ARC_CUSTOM = (("nrho", 0), ("vstream", 3), ("temp", 0))  # custom per-line columns (read_surf ... custom)
 
 
-def arc_body(arc, R_exit, x_back, box, R_o=None):
+def arc_body(arc, R_exit, x_back, box, R_o=None, wall=None):
     """Closed outline of everything SPARTA must not simulate when coupling along an arc: the
     SU2 region inside the arc, the inside of the nozzle and the nozzle body. Returns
     (pts, types, custom): points (x, y), and per line (pts[i] -> pts[i+1]) its type (ARC or WALL)
@@ -95,16 +95,40 @@ def arc_body(arc, R_exit, x_back, box, R_o=None):
         lip corner (0, R_exit) -> arc, back to the axis -> below the axis (clipped) -> out past
         the backplane (clipped) -> up to the body's outer radius R_o (or above the chamber for a
         flat faceplate, clipped) -> along the outer wall to x = 0 -> down the lip face/faceplate.
+
+    An arc inside the nozzle (breakdown before the exit) ends on the nozzle wall instead of the
+    lip. Then wall = (x_w, r_w), the wall from the arc's end to the exit (wall_profile), and the
+    outline also takes in the nozzle upstream of the arc; after the faceplate it runs from the lip
+    back up the wall to the arc's end (flat faceplate only):
+
+        arc's end on the wall -> arc, back to the axis -> below the axis -> out past x_back ->
+        up above the chamber -> across to x = 0 -> down the faceplate to the lip -> up the wall.
     """
     xlo, xhi, ylo, yhi = box
     pad = 0.02 * max(xhi - xlo, yhi - ylo)
     x = np.concatenate([arc["x1"], arc["x2"][-1:]])
     r = np.concatenate([arc["r1"], arc["r2"][-1:]])
-    if abs(x[-1]) > 1e-12 or abs(r[-1] - R_exit) > 1e-9 * R_exit or abs(r[0]) > 1e-12:
-        die("the arc must run from the axis to the lip corner (0, R_exit): rerun handoff/handoff.py")
+    if abs(r[0]) > 1e-12:
+        die("the arc must start on the axis: rerun handoff/handoff.py")
+    inner = x[-1] < -1e-12 * max(R_exit, 1e-30)
+    if inner:
+        if wall is None:
+            die("an arc that ends on the nozzle wall needs the wall profile (sparta/surf.wall_profile)")
+        if R_o:
+            die("an arc inside an inserted nozzle (geometry.noz_depth_mm) is not supported")
+        x_w, r_w = (np.asarray(v, float) for v in wall)
+        if abs(x_w[0] - x[-1]) > 1e-9 * R_exit or abs(r_w[0] - r[-1]) > 1e-6 * r_w[0] or abs(x_w[-1]) > 1e-12:
+            die("the wall profile must run from the arc's end on the wall to the exit: rerun sparta/setup.py")
+        if not x_back < x[-1]:
+            die("the box must start upstream of where the arc meets the nozzle wall")
+    elif abs(x[-1]) > 1e-12 or abs(r[-1] - R_exit) > 1e-9 * R_exit:
+        die("the arc must run from the axis to the lip corner (0, R_exit) or to the nozzle wall: "
+            "rerun handoff/handoff.py")
     R_top = R_o if R_o else yhi + pad
-    pts = [(float(a), float(b)) for a, b in zip(x[::-1], r[::-1])]  # lip corner ... axis point
+    pts = [(float(a), float(b)) for a, b in zip(x[::-1], r[::-1])]  # arc's end (lip or wall) ... axis point
     pts += [(float(x[0]), ylo - pad), (x_back - pad, ylo - pad), (x_back - pad, R_top), (0.0, R_top)]
+    if inner:  # down the faceplate to the lip, then back up the wall to the arc's end (pts[0])
+        pts += [(float(a), float(b)) for a, b in zip(x_w[:0:-1], r_w[:0:-1])]
     n_arc = len(arc["x1"])
     vals = np.column_stack([arc["nrho"], arc["u"], arc["v"], np.zeros(n_arc), arc["T"]])[::-1]
     types = [ARC] * n_arc + [WALL] * (len(pts) - n_arc)

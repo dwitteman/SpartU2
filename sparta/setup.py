@@ -84,11 +84,19 @@ def setup(case_path, runs_dir="runs") -> Path:
         R_e = float(ho["r_exit_m"])
         R_o, L_d = outer_body(case, R_e)
         x_back = -L_d if R_o else -R_e
-        box = (x_back, Lx, 0.0, Rext)
         arc = read_arc(inflow_file)
-        pts, types, custom = ssurf.arc_body(arc, R_e, x_back, box, R_o)
+        wall = None
+        x_end = float(arc["x2"][-1])
+        if x_end < 0:
+            # breakdown inside the nozzle: the arc ends on the nozzle wall, and the box starts just
+            # upstream of that, inside the nozzle body; the wall from there to the exit is a wall
+            wall = ssurf.wall_profile(field, x_end)
+            wall[1][0] = float(arc["r2"][-1])  # the arc's own end point
+            x_back = x_end - float(arc["r2"][-1])
+        box = (x_back, Lx, 0.0, Rext)
+        pts, types, custom = ssurf.arc_body(arc, R_e, x_back, box, R_o, wall=wall)
         walls = dict(T=T_wall, arc=True, pts=pts, types=types, custom=custom, n_arc=len(arc["x1"]),
-                     r_exit=R_e, R_o=R_o, L_d=L_d)
+                     r_exit=R_e, R_o=R_o, L_d=L_d, x_end=x_end)
         solid = ssurf.polygon_test(pts)
     else:
         box = (x_c, Lx, 0.0, Rext)
@@ -204,11 +212,16 @@ def setup(case_path, runs_dir="runs") -> Path:
     rep = [
         f"case {name}: {gas.species}, D = {D*1e3:g} mm",
         f"domain x = [{box[0]*1e3:.4g}, {Lx*1e3:.4g}] mm, r = [0, {Rext*1e3:.4g}] mm; "
-        + (f"coupling arc from x = {x_c*1e3:.4g} mm ({x_c/D:.4g} D) on the axis to the lip, {walls['n_arc']} lines"
+        + (f"coupling arc from x = {x_c*1e3:.4g} mm ({x_c/D:.4g} D) on the axis to "
+           + ("the lip" if walls["x_end"] >= 0 else
+              f"the nozzle wall at x = {walls['x_end']*1e3:.4g} mm ({walls['x_end']/D:.4g} D)")
+           + f", {walls['n_arc']} lines"
            if arc_mode else f"coupling plane at x = {x_c/D:.4g} D"),
         (f"walls: the SU2 region inside the arc (removes particles that reach it) and the nozzle "
          + (f"body, outer radius {walls['R_o']*1e3:.4g} mm, {walls['L_d']*1e3:.4g} mm out of the backplane "
-            f"(xlo, a wall)" if walls["R_o"] else "with a flat faceplate at the exit")
+            f"(xlo, a wall)" if walls["R_o"] else
+            "with a flat faceplate at the exit" + ("" if walls["x_end"] >= 0 else
+                                                   ", its wall from the arc's end to the lip"))
          + f"; diffuse at {walls['T']:g} K (body.surf)" if arc_mode else
          f"walls: nozzle from r = {walls['r_plane']*1e3:.4g} mm at the plane to {walls['r_exit']*1e3:.4g} mm "
          f"at the exit ({walls['n_wall']} lines), and the faceplate; diffuse at {walls['T']:g} K (nozzle.surf)"

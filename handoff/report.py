@@ -48,9 +48,10 @@ def analyse(field, gas, x_c, thr):
 
 ARC_KN_TOL = 0.05   # share of the arc's mass flow allowed through lines above 1.5 x the contour level
 ARC_BACKFLOW_TOL = 0.02  # share of the arc's net mass flow allowed to cross back into SU2
+ARC_SUBSONIC_TOL = 0.10  # share of the mass flow out through the arc allowed to cross it subsonically
 
 
-def arc_checks(a, arc, flows, thr, kn_arc):
+def arc_checks(a, arc, flows, thr, kn_arc, gas):
     """(ok, message) checks for an arc coupling surface. Both Kn and backflow are weighted by mass
     flow: single lines at the axis (SU2's axis density spike) or along the lip's boundary layer
     can exceed the contour level, and lines nearly parallel to the flow near the lip can carry a
@@ -75,6 +76,15 @@ def arc_checks(a, arc, flows, thr, kn_arc):
     out.append((back <= ARC_BACKFLOW_TOL,
                 f"{back:.2%} of the net mass flow crosses back into SU2 (on {int((mdot < 0).sum())} lines; "
                 f"limit {ARC_BACKFLOW_TOL:.0%}): SPARTA removes particles hitting the arc, so this gas is lost"))
+    a_snd = b2d.sound_speed(gas, seg["T"])
+    mn = seg["un"] / a_snd
+    sub = mn < 1
+    out_flow = mdot[mdot > 0].sum()
+    f_sub = mdot[sub & (mdot > 0)].sum() / out_flow if out_flow > 0 else np.inf
+    out.append((f_sub <= ARC_SUBSONIC_TOL,
+                f"{f_sub:.1%} of the mass flow out of SU2 crosses the arc at a normal Mach number below 1 (largest "
+                f"{np.nanmax(mn):.2f}; limit {ARC_SUBSONIC_TOL:.0%}): the coupling is one-way (SU2 never sees "
+                f"the DSMC gas), which holds only where the gas leaves SU2 supersonically"))
     out.append((seg["nrho"].min() >= 0 and seg["T"].min() > 1.0,
                 f"arc state: n {seg['nrho'].min():.3g} to {seg['nrho'].max():.3g} /m3, T {seg['T'].min():.3g} "
                 f"to {seg['T'].max():.3g} K, normal velocity {seg['un'].min():.4g} to {seg['un'].max():.4g} m/s"))
@@ -134,7 +144,10 @@ def text(a, info, chk):
         " ends at the wall",
         (f"coupling plane ({info['mode']}): x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D" if not info.get("arc") else
          f"coupling arc: Kn_GLL = {info['arc']['level']:g} contour, {len(info['arc']['seg']['x1'])} "
-         f"lines from x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D on the axis to the lip; the plane rows below "
+         f"lines from x = {x_c * 1e3:.4g} mm = {x_c / D:.3g} D on the axis to "
+         + ("the lip" if info["arc"].get("end", "lip") == "lip" else
+            f"the nozzle wall at x = {info['arc']['pts'][-1, 0] * 1e3:.4g} mm = {info['arc']['pts'][-1, 0] / D:.3g} D")
+         + f"; the plane rows below "
          f"describe x = {x_c / D:.3g} D for comparison"),
         "",
         "Per plane (2D = Boyd's Kn_GLL with rho, T and |V| gradients; mass fraction = share of the",
@@ -197,6 +210,8 @@ def figure(path, a, info):
     # include the nozzle from its throat (or the last ext of a capillary) when there is one
     x_lo = 0.0 if xy[:, 0].min() >= 0 else max(xy[:, 0].min(), a["x_throat"] if a["x_throat"] is not None else -ext)
     x_lo = max(xy[:, 0].min(), min(x_lo, x_c - 2 * D))  # keep a plane inside the nozzle in view
+    if info.get("arc"):  # and all of an arc inside it
+        x_lo = max(xy[:, 0].min(), min(x_lo, float(info["arc"]["pts"][:, 0].min()) - 2 * D))
     rext = min(xy[:, 1].max(), 0.6 * ext)
     m = ax[0, 0]
     tri = Triangulation(xy[:, 0] * 1e3, xy[:, 1] * 1e3, info["simplices"])
@@ -270,7 +285,7 @@ def write(out_dir, field, gas, info, plane, flows, mass_fraction):
     """Write report.txt (and report.png) to out_dir. Returns the report text."""
     a = analyse(field, gas, info["x_c"], info["thr"])
     if info.get("arc"):
-        chk = arc_checks(a, info["arc"], flows, info["thr"], field.interpolate(a["kn"], info["arc"]["seg"]["mid"]))
+        chk = arc_checks(a, info["arc"], flows, info["thr"], field.interpolate(a["kn"], info["arc"]["seg"]["mid"]), gas)
     else:
         chk = checks(a, info["x_c"], info["x_break"], flows, plane, mass_fraction, info["thr"])
     info = dict(info, mdot_net=flows["mdot_net"], mdot_inward=flows["mdot_inward"],
