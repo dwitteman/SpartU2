@@ -41,7 +41,7 @@ def test_submit_sends_the_case_and_the_settings_in_a_file(tmp_path):
     assert remote[:13] == ["cd", "/scratch/me/SpartU2", "&&", "qsub", "-N", "ASDEX_cap_D2_Ar", "-l",
                            "walltime=01:00:00", "-M", "me@example.org", "-m", "abe", "-l"]
     assert remote[13] == "ncpus=8" and remote[14] == "-v" and remote[16] == "run_case.sh"
-    assert re.fullmatch(r"JOB_ENV=/scratch/me/runs/ASDEX_cap_D2_Ar/job\.\d{8}-\d{6}\.env", remote[15])
+    assert re.fullmatch(r"JOB_ENV=/scratch/me/runs/ASDEX_cap_D2_Ar/job\.\d{8}-\d{6}\.\d+\.env", remote[15])
 
 
 def test_run_case_takes_the_settings_file(tmp_path):

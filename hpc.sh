@@ -113,7 +113,7 @@ ls -d $(printf %q "$REMOTE_RUNS")"
         # the job's settings, in job.<time>.env, which run_case.sh sources: qsub -v can't carry a
         # value with spaces (STAGES="su2_init su2_refine") or commas
         remote_dir=$REMOTE_RUNS/$name
-        job_env=job.$(date +%Y%m%d-%H%M%S).env
+        job_env=job.$(date +%Y%m%d-%H%M%S).$$.env   # + PID: submits in the same second get their own file
         tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
         {
             echo "# hpc.sh submit, $(date '+%F %T'): settings for run_case.sh"
