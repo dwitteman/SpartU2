@@ -146,6 +146,11 @@ after c8d321d).
   without it. The venv is needed anyway: `su2_init` imports numpy (through `su2.mesh`) and
   `su2_refine` numpy and scipy (the README had said the cluster needed no packages). `hpc.sh check`
   now tests numpy, scipy and `gmsh --version` there and prints the PC's gmsh version beside it.
+- **Job settings in a file (2026-12-08):** Katana's `qsub` printed its usage and submitted nothing
+  for `STAGES="su2_init su2_setup su2_refine"`: `-v` can't carry a value with spaces. `hpc.sh
+  submit` now writes the settings to `job.<time>.env` beside the case file on the cluster (a record
+  of each submission) and passes only `-v JOB_ENV=<file>`; `run_case.sh` sources it after
+  `hpc_env.sh`. `check` now says so plainly when the cluster has no `hpc_env.sh`.
 - **Output alignment:** `output_every` no longer has to divide `hold_steps + adapt_steps` and
   `run_steps`. `in.sparta` runs to the next multiple of `output_every` before it starts averaging.
   `in.continue` does the same from whatever step it restarts at (`variable align equal

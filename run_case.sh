@@ -43,6 +43,7 @@
 #   TARGET    last step for sparta_restart (default: newest restart step + [sparta] run_steps)
 #   RUNS      runs directory (default: runs)
 #   PY, SU2_CFD, SPARTA   executables (default: python3, SU2_CFD, spa_mpi)
+#   JOB_ENV   bash file of settings sourced after ENV_FILE (hpc.sh submit writes one per job)
 #   ENV_FILE  bash file sourced first, e.g. module loads and a Python venv on a cluster
 #             (default: hpc_env.sh in the repo root, if it exists; see hpc_env.sh.example)
 #
@@ -64,6 +65,11 @@ ENV_FILE=${ENV_FILE:-hpc_env.sh}
 if [[ -f $ENV_FILE ]]; then
     set +u; source "$ENV_FILE"; set -u   # module scripts often use unset variables
     echo "sourced $ENV_FILE"
+fi
+# hpc.sh submit: the job's settings (CASE, RUNS, STAGES, ...) come in a file, not as qsub -v values
+if [[ -n ${JOB_ENV:-} ]]; then
+    source "$JOB_ENV"
+    echo "settings from $JOB_ENV:"; grep '^export' "$JOB_ENV"
 fi
 
 : "${CASE:?set CASE to a case file, e.g. CASE=examples/cd_nozzle_n2.toml}"

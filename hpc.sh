@@ -17,7 +17,8 @@
 #   bash hpc.sh submit $CASE su2_restart MUSCL=YES CFL_MAX=20 SU2_ITER=40000
 #
 # submit always sends the case file along (the cluster's copy of the repo may not have your latest
-# edits to it) and runs run_case.sh in the cluster's repo with RUNS set to REMOTE_RUNS; the
+# edits to it), with the job's settings in job.<time>.env beside it (a record of each submission),
+# and runs run_case.sh in the cluster's repo with RUNS set to REMOTE_RUNS; the
 # cluster's hpc_env.sh loads the modules and solvers. pull skips SPARTA restart files and hold
 # images (GBs) unless --all is given. push and pull never overwrite a file that is newer on the
 # other side (rsync --update). Commands are printed before they run; DRY_RUN=1 only prints.
@@ -69,7 +70,8 @@ case $cmd in
         here=$(git rev-parse --short HEAD)
         echo "this repo: $here$([[ -n $(git status --porcelain -- '*.py' '*.sh') ]] && echo ', with uncommitted changes to code')"
         remote "cd $(printf %q "$REMOTE_REPO") && echo \"cluster repo: \$(git rev-parse --short HEAD)\" && \
-source hpc_env.sh > /dev/null && echo \"SPARTA: \$SPARTA\" && echo \"SU2_CFD: \${SU2_CFD:-SU2_CFD on PATH}\" && \
+{ [[ -f hpc_env.sh ]] || { echo 'ERROR: no hpc_env.sh there: cp hpc_env.sh.example hpc_env.sh, then check it'; false; }; } && \
+source ./hpc_env.sh > /dev/null && echo \"SPARTA: \$SPARTA\" && echo \"SU2_CFD: \${SU2_CFD:-SU2_CFD on PATH}\" && \
 command -v python3 && \
 { python3 -c 'import numpy, scipy' 2> /dev/null && echo 'numpy, scipy: OK' || \
 echo 'WARNING: no numpy/scipy (su2_init, su2_refine, handoff): pip install -r requirements-cluster.txt'; } && \
@@ -106,15 +108,28 @@ ls -d $(printf %q "$REMOTE_RUNS")"
             [[ $1 == *=* ]] || die "expected VAR=value, got '$1' (qsub options go after --)"
             vars+=("$1"); shift
         done
-        # the case file travels with the job, into the case's run folder on the cluster
-        remote_case=$REMOTE_RUNS/$name/$(basename "$case_file")
-        remote "mkdir -p $(printf %q "$REMOTE_RUNS/$name")"
-        run rsync -a -e "ssh ${SSH_OPTS[*]}" "$case_file" "$REMOTE:$remote_case"
-        v="CASE=$remote_case,RUNS=$REMOTE_RUNS,STAGES=$stages"
-        for kv in "${vars[@]}"; do v+=",$kv"; done
+        [[ $REMOTE_RUNS != *[[:space:],]* ]] || die "REMOTE_RUNS can't contain spaces or commas (qsub -v)"
+        # the case file travels with the job, into the case's run folder on the cluster, and so do
+        # the job's settings, in job.<time>.env, which run_case.sh sources: qsub -v can't carry a
+        # value with spaces (STAGES="su2_init su2_refine") or commas
+        remote_dir=$REMOTE_RUNS/$name
+        job_env=job.$(date +%Y%m%d-%H%M%S).env
+        tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+        {
+            echo "# hpc.sh submit, $(date '+%F %T'): settings for run_case.sh"
+            printf 'export CASE=%q RUNS=%q STAGES=%q\n' "$remote_dir/$(basename "$case_file")" "$REMOTE_RUNS" "$stages"
+            for kv in "${vars[@]}"; do
+                [[ ${kv%%=*} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "bad variable name in '$kv'"
+                printf 'export %s=%q\n' "${kv%%=*}" "${kv#*=}"
+            done
+        } > "$tmp/$job_env"
+        cp -p "$case_file" "$tmp/"
+        cat "$tmp/$job_env"
+        remote "mkdir -p $(printf %q "$remote_dir")"
+        run rsync -a -e "ssh ${SSH_OPTS[*]}" "$tmp/$(basename "$case_file")" "$tmp/$job_env" "$REMOTE:$remote_dir/"
         q=(qsub -N "${name:0:15}" $QSUB_OPTS)
         if [[ -n $MAIL ]]; then q+=(-M "$MAIL" -m abe); fi
-        q+=("${qsub_extra[@]}" -v "$v" run_case.sh)
+        q+=("${qsub_extra[@]}" -v "JOB_ENV=$remote_dir/$job_env" run_case.sh)
         remote "cd $(printf %q "$REMOTE_REPO") && $(printf '%q ' "${q[@]}")"
         echo "job log: $REMOTE_REPO/${name:0:15}.o<jobid>; follow with: bash hpc.sh status / bash hpc.sh log $case_file <part>" ;;
 
