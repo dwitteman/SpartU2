@@ -140,6 +140,12 @@ after c8d321d).
   commits on both sides. One ssh login is reused for 10 minutes (ControlMaster). The address and
   paths live in `hpc_remote.sh` (ignored by git). Katana: repo and runs in /srv/scratch/<zID>
   (`SpartU2`, `SpartU2_runs`), SU2 in ~/software/su2, no gmsh module, so meshing stays on the PC.
+- **gmsh in the cluster venv (2026-12-08):** `requirements-cluster.txt` adds `gmsh==4.14.0` (the
+  PC's version; the pip wheel ships the executable) to the venv, so `su2_setup` and `su2_init` mesh
+  on Katana and one job can run `su2_init su2_refine` from scratch. `MESH=keep` stays for a cluster
+  without it. The venv is needed anyway: `su2_init` imports numpy (through `su2.mesh`) and
+  `su2_refine` numpy and scipy (the README had said the cluster needed no packages). `hpc.sh check`
+  now tests numpy, scipy and `gmsh --version` there and prints the PC's gmsh version beside it.
 - **Output alignment:** `output_every` no longer has to divide `hold_steps + adapt_steps` and
   `run_steps`. `in.sparta` runs to the next multiple of `output_every` before it starts averaging.
   `in.continue` does the same from whatever step it restarts at (`variable align equal

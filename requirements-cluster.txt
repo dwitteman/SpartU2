@@ -1,0 +1,5 @@
+# The cluster's venv (hpc_env.sh.example): the PC's packages plus gmsh, so su2_setup and su2_init
+# mesh there too. The pip wheel puts a gmsh executable in the venv's bin/, on PATH once the venv is
+# active. Pinned to the PC's version (gmsh --version) so both sides make the same mesh.
+-r requirements.txt
+gmsh==4.14.0

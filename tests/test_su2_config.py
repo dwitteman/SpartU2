@@ -92,6 +92,15 @@ def test_su2_init_ramps_down_on_the_coarse_mesh(tmp_path):
         assert "MUSCL_FLOW= NO" in line and "ITER= 7" in line
     assert sorted(p.name for p in (d / "archive").iterdir()) == ["1", "2"]
 
+    # MESH=keep: the same ramp on the mesh already there, without gmsh (as on a cluster)
+    stamp = (d / "mesh.su2").stat().st_mtime_ns
+    keep = dict(env, MESH="keep", PATH="/usr/bin:/bin")
+    r = subprocess.run(["bash", str(ROOT / "run_case.sh")], cwd=ROOT, env=keep, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "MESH=keep" in r.stdout and (d / "mesh.su2").stat().st_mtime_ns == stamp
+    assert len((d / "calls.txt").read_text().splitlines()) == 6
+
     # a restart with the per-run limiter settings, on a su2.cfg from before LIMITER_ITER existed
     cfg = d / "su2.cfg"
     cfg.write_text("".join(l for l in cfg.read_text().splitlines(True) if not l.startswith("LIMITER_ITER=")))

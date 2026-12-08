@@ -13,11 +13,11 @@ module purge
 module load gcc/12.2.0
 module load openmpi/4.1.4          # run with the MPI you built SPARTA (and SU2) with
 module load python/3.11        # every stage: run_case.sh reads the case file with Python's tomllib
-# module load gmsh/<version>   # only for su2_setup (or run su2_setup on your PC)
 
-# ---- Python packages (numpy, scipy, matplotlib) for the setup and handoff stages --------------
-# once, after the module loads above:
-#   python3 -m venv ~/venvs/spartu2 && ~/venvs/spartu2/bin/pip install -r requirements.txt
+# ---- Python packages (numpy, scipy, matplotlib) and gmsh, in a venv --------------------------
+# su2_init and su2_refine need numpy and scipy; su2_setup and su2_init mesh with gmsh. Once, after
+# the module loads above (and again with --clear if the python module changes):
+#   python3 -m venv ~/venvs/spartu2 && ~/venvs/spartu2/bin/pip install -r requirements-cluster.txt
 if [[ -f $HOME/venvs/spartu2/bin/activate ]]; then
     source "$HOME/venvs/spartu2/bin/activate"
 fi

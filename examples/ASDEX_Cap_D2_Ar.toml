@@ -66,8 +66,9 @@ lip_relax_cell_um = [1.0, 5.0, 5.0, 15.0, 25.0]      # radial cell at the lip li
 iterations = 500000
 solver = "navier_stokes"      # laminar NS (Re ~ 1000 in the capillary); or "euler", "sst" (k-omega), "sa"
 scheme = "ROE"                # convective scheme; HLLC passed Roe's second-order stall but left shocklets
-limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (docs/development_history.md, Findings: SU2)
+limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md, Solver)
 # limiter_freeze_iter = 4000  # freeze the limiter after this many iterations of a run
+
 # su2_init ramp: from rest at the first pressure, then a restart at each lower one, ending at
 # [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
 init_coarsen = 4
@@ -88,13 +89,13 @@ breakdown_thresh_kn = 0.05                  #gll knudsen number
 base_grid = [200, 100]        # level-1 cells (x, r); refined 2x2 per level from the SU2 field
 
 hold_steps = 1000000           # transient hold (~ one box transit) before the adaptation phase
-adapt_steps = 20000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
-adapt_cycles = 4              # 4 x 5000 steps; the particle count is averaged over the last adapt_window (1000)
-run_steps = 500000             # averaged run after the hold
+adapt_steps = 50000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
+adapt_cycles = 5              # 5 x 4000 steps; the particle count is averaged over the last adapt_window (1000)
 
-output_every = 20000          # flow dump interval (dumps fall on multiples of it, from step 0)
-average_steps = 20000         # steps averaged per dump (<= output_every)
-sample_every = 10             # sample the averages every 10 steps (default 1)
+run_steps = 500000             # averaged run after the hold
+sample_every = 10              # sampling step interval to allow particles to transit cell
+output_every = 20000          # flow dump interval; must divide hold_steps + adapt_steps and run_steps
+average_steps = 20000
 restart_every = 50000         # restart file interval
 image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 cells_per_mfp = 3             # refine until cell size <= local mean free path / this

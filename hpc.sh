@@ -19,7 +19,8 @@
 # submit always sends the case file along (the cluster's copy of the repo may not have your latest
 # edits to it) and runs run_case.sh in the cluster's repo with RUNS set to REMOTE_RUNS; the
 # cluster's hpc_env.sh loads the modules and solvers. pull skips SPARTA restart files and hold
-# images (GBs) unless --all is given. Commands are printed before they run; DRY_RUN=1 only prints.
+# images (GBs) unless --all is given. push and pull never overwrite a file that is newer on the
+# other side (rsync --update). Commands are printed before they run; DRY_RUN=1 only prints.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -59,7 +60,7 @@ check_part() {
     [[ $1 =~ ^(su2|su2_coarse[0-9]+|handoff|sparta)$ ]] || die "unknown PART '$1' (su2, su2_coarse<N>, handoff, sparta)"
 }
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 cmd=${1:-}; shift || true
 case $cmd in
@@ -69,17 +70,28 @@ case $cmd in
         echo "this repo: $here$([[ -n $(git status --porcelain -- '*.py' '*.sh') ]] && echo ', with uncommitted changes to code')"
         remote "cd $(printf %q "$REMOTE_REPO") && echo \"cluster repo: \$(git rev-parse --short HEAD)\" && \
 source hpc_env.sh > /dev/null && echo \"SPARTA: \$SPARTA\" && echo \"SU2_CFD: \${SU2_CFD:-SU2_CFD on PATH}\" && \
-command -v python3 && ls -d $(printf %q "$REMOTE_RUNS")"
+command -v python3 && \
+{ python3 -c 'import numpy, scipy' 2> /dev/null && echo 'numpy, scipy: OK' || \
+echo 'WARNING: no numpy/scipy (su2_init, su2_refine, handoff): pip install -r requirements-cluster.txt'; } && \
+{ v=\$(gmsh --version 2>&1) && echo \"gmsh: \$v\" || \
+echo \"WARNING: gmsh does not run (\${v:0:200}); su2_setup/su2_init need it, or MESH=keep\"; } && \
+ls -d $(printf %q "$REMOTE_RUNS")"
+        echo "gmsh here: $(gmsh --version 2>&1 || echo none) (the same version on both sides makes the same mesh)"
         echo "the runs need the same run_case.sh on both sides: if the commits differ, push here and git pull there" ;;
 
     push)
         need_config
         (( $# >= 2 )) || usage 1
         name=$(case_name "$1"); shift
+        dirs=""
         for part in "$@"; do
             check_part "$part"
             [[ -d $RUNS/$name/$part ]] || die "no $RUNS/$name/$part here"
-            run rsync -a --info=stats1 --mkpath -e "ssh ${SSH_OPTS[*]}" \
+            dirs+=" $(printf %q "$REMOTE_RUNS/$name/$part")"
+        done
+        remote "mkdir -p$dirs"   # (rsync's --mkpath needs rsync >= 3.2.3 on both sides)
+        for part in "$@"; do
+            run rsync -a --update --info=stats1 -e "ssh ${SSH_OPTS[*]}" \
                 "$RUNS/$name/$part/" "$REMOTE:$REMOTE_RUNS/$name/$part/"
         done ;;
 
@@ -96,7 +108,8 @@ command -v python3 && ls -d $(printf %q "$REMOTE_RUNS")"
         done
         # the case file travels with the job, into the case's run folder on the cluster
         remote_case=$REMOTE_RUNS/$name/$(basename "$case_file")
-        run rsync -a --mkpath -e "ssh ${SSH_OPTS[*]}" "$case_file" "$REMOTE:$remote_case"
+        remote "mkdir -p $(printf %q "$REMOTE_RUNS/$name")"
+        run rsync -a -e "ssh ${SSH_OPTS[*]}" "$case_file" "$REMOTE:$remote_case"
         v="CASE=$remote_case,RUNS=$REMOTE_RUNS,STAGES=$stages"
         for kv in "${vars[@]}"; do v+=",$kv"; done
         q=(qsub -N "${name:0:15}" $QSUB_OPTS)
@@ -132,7 +145,8 @@ command -v python3 && ls -d $(printf %q "$REMOTE_RUNS")"
             if [[ $part == sparta && $all == 0 ]]; then
                 skip=(--exclude 'restart.*.sparta' --exclude 'image.*.ppm')
             fi
-            run rsync -a --info=stats1 --mkpath -e "ssh ${SSH_OPTS[*]}" "${skip[@]}" \
+            run mkdir -p "$RUNS/$name/$part"
+            run rsync -a --update --info=stats1 -e "ssh ${SSH_OPTS[*]}" "${skip[@]}" \
                 "$REMOTE:$REMOTE_RUNS/$name/$part/" "$RUNS/$name/$part/"
         done ;;
 

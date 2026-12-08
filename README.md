@@ -61,8 +61,9 @@ Once per cluster:
 1. Clone this repository there. Build SPARTA, and SU2 if you'll run it there
    ([sparta/README.md](sparta/README.md#sparta-version)).
 2. There, `cp hpc_env.sh.example hpc_env.sh` and check it (modules, solver paths, the runs
-   folder; written for UNSW Katana). `run_case.sh` sources it in every job. The solver stages
-   need only Python ≥ 3.11 there, no packages.
+   folder; written for UNSW Katana). `run_case.sh` sources it in every job. It activates a venv
+   with numpy, scipy and gmsh (`pip install -r requirements-cluster.txt`, see the file), so
+   every stage, meshing and `su2_init` included, can run on the cluster.
 3. Here, put the ssh address and the cluster's repo and runs folders in `hpc_remote.sh` (ignored
    by git; or at the top of `hpc.sh`), and check: `bash hpc.sh check`.
 
@@ -113,6 +114,7 @@ without running them.
 | `CASE`, `STAGES` | case file (required); stages to run, in order |
 | `NP`, `MPIRUN` | MPI ranks (default: PBS cores, else `nproc`); launcher (default `mpirun -np $NP`) |
 | `COARSEN`, `FROM` | run on an N× coarser mesh in `su2_coarse<N>/`; source level for `su2_refine` |
+| `MESH` | `keep`: `su2_init` uses the mesh already in `su2_coarse<N>/` instead of meshing (a cluster without gmsh in its venv) |
 | `SU2_ITER`, `BACK_PRES`, `CFL_MAX` | SU2 iterations for this run; outlet pressure [Pa]; adaptive-CFL cap |
 | `MUSCL`, `SCHEME`, `LIMITER`, `LIMITER_ITER` | `YES`/`NO` second order; convective scheme; slope limiter; freeze the limiter after N iterations |
 | `TARGET` | last step for `sparta_restart` (default: newest restart + `run_steps`) |

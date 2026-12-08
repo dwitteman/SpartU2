@@ -29,6 +29,8 @@
 #   COARSEN   N: su2_setup builds, and the su2 stages run, an N-times coarser mesh in
 #             runs/<name>/su2_coarse<N>/ (default 1: the full mesh in su2/)
 #   FROM      N for su2_refine: start from runs/<name>/su2_coarse<N>/restart_flow.dat
+#   MESH      keep: su2_init uses the mesh and su2.cfg already in su2_coarse<N>/ instead of
+#             meshing (a cluster without gmsh: make them with COARSEN=N STAGES=su2_setup)
 #   SU2_ITER  ITER for su2 / su2_restart / su2_refine (default: keep the value in su2.cfg)
 #   BACK_PRES outlet back pressure [Pa] for su2 / su2_restart (default: keep the value in su2.cfg),
 #             e.g. step it down over several su2_restart runs to converge a low back pressure
@@ -159,7 +161,13 @@ for stage in $STAGES; do
             ic=${COARSEN_SET:-$(head -1 <<< "$plan")}
             idir=$(su2_dir "$ic")
             su2_archive "$idir"
-            "$PY" su2/setup.py "$CASE" --runs "$RUNS" --coarsen "$ic"
+            if [[ ${MESH:-} == keep ]]; then  # e.g. on a cluster without gmsh: the mesh made on your PC
+                [[ -f $idir/mesh.su2 && -f $idir/su2.cfg ]] || { echo "ERROR: MESH=keep needs $idir/mesh.su2" \
+                    "and su2.cfg: make them with COARSEN=$ic STAGES=su2_setup and copy them there" >&2; exit 1; }
+                echo "MESH=keep: using the mesh and su2.cfg in $idir"
+            else
+                "$PY" su2/setup.py "$CASE" --runs "$RUNS" --coarsen "$ic"
+            fi
             restart=NO
             # the steps come in on fd 3: mpirun reads stdin and would swallow them
             while read -r p cfl it <&3; do
