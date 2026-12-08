@@ -45,7 +45,8 @@ lip_relax_x = [0.02, 0.1, 0.3, 1.0]           # stations, fractions of the chamb
 lip_relax_cell_um = [1.0, 10.0, 50.0, 100.0]  # radial cell at the lip line at each station
 iterations = 500000
 
-solver = "navier_stokes"      # laminar NS (Re ~ 1000 in the capillary); or "euler", "sst" (k-omega), "sa"
+solver = "sst"                # k-omega SST, as Bi et al. at 1 bar (throat Re ~ 7850); or "navier_stokes" (laminar), "euler", "sa"
+                              # inlet turbulence: 5% intensity, eddy/laminar viscosity ratio 10, of the inlet's own state
 scheme = "ROE"                # convective scheme; HLLC passed Roe's second-order stall but left shocklets
 limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md, Solver)
 # limiter_freeze_iter = 4000  # freeze the limiter after this many iterations of a run
@@ -53,14 +54,14 @@ limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md
 # su2_init ramp: from rest at the first pressure, then a restart at each lower one, ending at
 # [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
 init_coarsen = 4
-init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa (0.04)
-init_cfl_max = [20, 50, 100, 100, 100]             # per step; the last value repeats
-init_iterations = [20000, 20000, 20000, 20000, 40000]
+init_back_pres_pa = [10000, 1000, 100, 10, 1, 0.1, 0.01]             # then back_pres_pa (0.04)
+init_cfl_max = [20, 20, 50, 100, 100, 100, 100, 100]             # per step; the last value repeats
+init_iterations = [20000, 20000, 20000, 20000, 20000, 40000, 50000, 100000]
 
 [handoff]
 coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
 # arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
-x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
+#x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
 breakdown_thresh_kn = 0.05                  #gll knudsen number 
 
@@ -68,7 +69,7 @@ breakdown_thresh_kn = 0.05                  #gll knudsen number
 [sparta]
 base_grid = [200, 100]
 cells_per_mfp = 3
-ppc_target = 20
+ppc_target = 80
 hold_steps = 800000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
 adapt_steps = 50000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
 adapt_cycles = 5              # 5 x 4000 steps; the particle count is averaged over the last adapt_window (1000)
@@ -77,13 +78,16 @@ sample_every = 10              # sampling step interval to allow particles to tr
 output_every = 20000          # flow dump interval; must divide hold_steps and run_steps            
 average_steps = 20000
 restart_every = 50000         # restart file interval
-image_every = 2000           # image.<step>.ppm of log10 density during the hold (25 pictures)
+image_every = 10000           # image.<step>.ppm of log10 density during the hold (25 pictures)
 fnum = "auto"
 timestep_s = "auto"
 
 # chamber pressure (sparta/README.md, "Chamber pressure and background gas"):
-chamber = "pump"                 # Bi et al.: diffuse chamber walls that remove a share of the hits
-pump_pres_pa = 0.125             #   target pressure (sets the share from the SU2 mass flow), or pump_fraction = 0.12
+# 1 bar: ~2.4e-5 kg/s (24x the 4 kPa case). Holding 0.125 Pa would need f = 2.5, and even walls that
+# remove every hit leave this 12 x 6 cm box at ~0.3 Pa. Bi et al.'s 1 bar case: absorbing walls (f = 1).
+chamber = "outflow"              # xhi and yhi remove every particle that reaches them
+# chamber = "pump"               # Bi et al. at 4 kPa: diffuse walls that remove a share of the hits
+# pump_pres_pa = 0.125           #   target pressure (sets the share from the SU2 mass flow), or pump_fraction = 0.12
 # chamber = "reservoir"          # or: hold the chamber at a set background pressure and gas
  #background_pres_pa = 0.125
  #background_gas = { n2 = 1.0 }  #   default: the beam gas (tracked separately as N2bg)

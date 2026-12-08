@@ -133,6 +133,10 @@ emits for it. It writes `arc_check.csv`, one row per line.
 | `"pump"` | diffuse walls removing a fraction f of the hits | set by jet and pump: give `pump_fraction` (f) or `pump_pres_pa` (f is worked out from the SU2 mass flow) |
 | `"reservoir"` | open, emitting still gas at `[gas] back_pres_pa`, `background_gas`, `background_temp_K` | held at that pressure and composition |
 
+The pumped area is the end disc plus the outer wall from where the chamber gas begins along it:
+the faceplate (x = 0), or the backplane around an inserted nozzle. Wall upstream of that, inside
+the nozzle body, doesn't count.
+
 Pump and reservoir start the chamber filled (`fill = false` starts it empty). A background
 species that is the beam gas gets its own ID (e.g. `N2bg`); with more than one species the dumps
 get per-species columns.

@@ -88,6 +88,12 @@ mass_fraction = 0.5            # breakdown_2d: share of the plane's mass flow al
 Thresholds in use: 0.01 (Bi et al., with `mass_fraction = 0.5`) and 0.05 (Boyd, Chen &
 Chandler 1995).
 
+**Plane inside a nozzle:** the default `couple_margin_D = 1` can put the plane back in the throat,
+where the gas is still subsonic and one-way coupling doesn't hold. In the N₂ CD nozzle
+(`examples/cd_n2_4kpa_0p125pa.toml`) breakdown is 0.25 mm into the diverging section, and
+`couple_margin_D = 0.05` keeps the plane just inside the limit and supersonic. Margin 0 puts the
+plane on the first station over the limit, and two checks flag.
+
 ## A new breakdown module
 
 Copy `breakdown_gll.py` or `breakdown_2d.py`, change the calculation, and select it with

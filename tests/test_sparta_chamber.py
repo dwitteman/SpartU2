@@ -40,6 +40,23 @@ def test_pump_balance_both_ways():
     assert ch["boundary"] == "os as p" and ch["fill"]["n"] == pytest.approx(0.125 / (KB * 293.15))
 
 
+def test_pumped_area_starts_where_the_gas_does():
+    # flat faceplate with the box starting inside the nozzle: the outer wall upstream of x = 0 is
+    # inside the nozzle body and must not count
+    A_face = math.pi * 0.06**2 + 2 * math.pi * 0.06 * 0.12
+    assert sc.pumped_area(BOX, x_open=0.0) == pytest.approx(A_face)
+    # inserted nozzle: gas all the way back to the backplane (xlo)
+    assert sc.pumped_area(BOX, x_open=BOX[0]) == pytest.approx(sc.pumped_area(BOX))
+    # x_open upstream of the box is clamped to xlo
+    assert sc.pumped_area(BOX, x_open=-1.0) == pytest.approx(sc.pumped_area(BOX))
+    # the pump fraction for a target pressure scales with 1 / area
+    full = sc.chamber_model(case(chamber="pump", pump_pres_pa=0.125), N2, MDOT, BOX)
+    face = sc.chamber_model(case(chamber="pump", pump_pres_pa=0.125), N2, MDOT, BOX, x_open=0.0)
+    assert face["A"] == pytest.approx(A_face) and face["x_open"] == 0.0
+    assert face["f"] == pytest.approx(full["f"] * sc.pumped_area(BOX) / A_face)
+    assert "yhi from x = 0 mm" in sc.report(face)
+
+
 @pytest.mark.parametrize("sparta", [dict(chamber="pump"),                                   # neither
                                     dict(chamber="pump", pump_fraction=0.1, pump_pres_pa=1),  # both
                                     dict(chamber="pump", pump_fraction=1.5),

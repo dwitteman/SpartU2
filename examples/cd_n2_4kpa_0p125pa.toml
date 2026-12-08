@@ -58,17 +58,30 @@ init_cfl_max = [20, 50, 100, 100, 100]             # per step; the last value re
 init_iterations = [20000, 20000, 20000, 20000, 40000]
 
 [handoff]
-coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
-arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
-#x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
+# Bi et al. 2023: a plane just past the throat, where Kn <= 0.01 over half the section. Here:
+# the first plane where half the mass flow has Kn_GLL > 0.01, less 0.05 D (25 um) so the plane
+# is just inside the limit (x = -35.27 mm, ~0.2 mm past the straight throat; M ~ 1.55 on the
+# axis, ~80% of the mass flow supersonic). The default 1 D margin puts it back in the throat
+# (M ~ 1.03 on the axis, 11% supersonic). The arc (Kn_GLL = 0.05) crossed subsonically everywhere
+# and gave SPARTA 47% too much mass (docs/development_history.md, 2026-12-08).
+coupling = "plane"                 # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
+x_couple_D = "auto"                # plane: at the first breakdown plane, minus couple_margin_D
+couple_margin_D = 0.05             # throat diameters upstream of breakdown (default 1)
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
-breakdown_thresh_kn = 0.05                  #gll knudsen number 
+breakdown_thresh_kn = 0.01                  # Bi et al.
+# arc coupling instead:
+# coupling = "arc"
+# arc_kn_factor = 1.0              # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
+# breakdown_thresh_kn = 0.05       # Boyd
+
+[breakdown]
+mass_fraction = 0.5                # share of each plane's mass flow allowed over the threshold (Bi et al.)
 
 
 [sparta]
 base_grid = [200, 100]
 cells_per_mfp = 3
-ppc_target = 20
+ppc_target = 80
 hold_steps = 800000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
 adapt_steps = 50000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
 adapt_cycles = 5              # 5 x 4000 steps; the particle count is averaged over the last adapt_window (1000)

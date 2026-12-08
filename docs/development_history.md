@@ -14,7 +14,16 @@ Code and usage are documented in the READMEs: [README.md](../README.md),
 
 ---
 
-## Current status (2026-12-02)
+## Current status (2026-12-02; N₂ nozzle 2026-12-08)
+
+**Also in progress (2026-12-08): the N₂ CD nozzle of Bi et al.** (`examples/cd_n2_4kpa_0p125pa.toml`).
+SU2 second order converged on the fine mesh. The handoff runs along an arc inside the diverging
+section, and the first full SPARTA run finished on Katana. The plume has the right form, but
+SPARTA carries 47% more mass than SU2 (the arc crossing is subsonic), and the chamber sits at
+0.18 Pa instead of 0.125 (that excess mass, plus a pumped-area bug). Since then (same day) the
+pumped area is fixed and the case couples through a supersonic plane just past the throat
+(Kn_GLL = 0.01, after Bi et al.); set up and checked in scratch, ready to run on Katana (log
+2026-12-08).
 
 **Case in progress:** `examples/ASDEX_Cap_D2_Ar.toml` (runs/ASDEX_cap_D2_Ar). D₂ from a 1 bar
 plenum through a 0.4 mm × 66 mm capillary whose body (4 mm outer diameter) sticks 30 mm into a
@@ -58,13 +67,173 @@ SPARTA chamber as an argon reservoir.
    isothermal-tube mass flow (`lib/capillary.py`) and with free-jet centreline scaling; the
    known artefacts (axis density row, lip-corner wall temperature) shown to shrink with the mesh.
 
-**Uncommitted at the time of writing:** the 2026-12-02 work (`sample_every`, the output alignment,
-`sparta/arc_check.py`, the SPARTA version notes, the unused patches) and this file (everything
-after c8d321d).
+**Uncommitted at the time of writing (2026-12-08):** this file's 2026-12-08 entry and the matching
+updates elsewhere in it.
 
 ---
 
 ## Log
+
+### 2026-12-08: coupling inside the diverging section; first full N₂ nozzle run; comparison with Bi et al.
+
+Case: `examples/cd_n2_4kpa_0p125pa.toml`, the conditions of Bi et al. 2023 (below), with the
+second-order SU2 solution on the fine mesh. Its inlet mass flow is 1.003e-6 kg/s; Bi et al.
+derived 1.026e-6 kg/s from their pumping speed.
+
+- **Handoff inside the nozzle (commit 7e16b39).** The arc handoff stopped with "Kn_GLL ≥ 0.05
+  already at the centre of the exit plane". In this nozzle the continuum core (Kn_GLL < 0.05)
+  ends inside the diverging section. It is a thin "needle" along the axis, under 4° wide seen
+  from any point.
+  - A ray-based arc was tried first. It put the tip at −26.6 mm because the rays missed the
+    needle.
+  - `handoff/arc.py` `build_inner_arc` was written instead. It traces the core along radial
+    lines and finds the tip and the point where the core meets the wall by bisection. The arc
+    runs from the tip, upstream along the core, to the wall (`end = "wall"`, with `x_tip` and
+    `x_meet`).
+  - `handoff.toml` gained `arc_end`, `arc_end_x_m` and `arc_end_r_m`.
+  - `sparta/surf.py` `arc_body` builds the closed body for an arc that ends on the wall. This
+    is not supported for an inserted nozzle (`noz_depth_mm`).
+  - `sparta/setup.py` extends the box upstream to x_end − r_end.
+  - `sparta/arc_check.py` takes the outward normals from each line's direction.
+  - The handoff report gained a check: the share of the outward mass flow that crosses the arc
+    at a normal Mach below 1 (flagged above 10%).
+  - Five tests were added in `tests/test_arc.py`.
+- **The arc for this case** runs from x = −6.865 mm on the axis to the wall at −35.65 mm (about
+  the throat; r = 0.25 mm), in 138 lines. All three flux checks are flagged:
+  - SPARTA's one-sided emission is 8.49× the SU2 net flow (8.515e-6 against 1.003e-6 kg/s);
+  - 6.24% of the flow crosses back into SU2;
+  - 100% of the outward flow crosses at a normal Mach below 1.
+
+  Lower `arc_kn_factor` values shrink the core, pull the wall end into the throat and reduce the
+  backflow, but the crossing stays subsonic at every factor tried. The factor was left at 1.0.
+- **SPARTA run on Katana**, 32 ranks:
+  - SPARTA commit `dc8edf99`;
+  - 52,058 cells, fnum 5.73e16, dt 1.34e-9 s;
+  - an 800k-step hold, five adaptation cycles over 50k steps, then 2M averaged steps;
+  - ~1.08M particles (~0.22 GB);
+  - 2.8 h of wall time.
+
+  Setup warned that 5,571 cells near the throat are up to 23× larger than λ/3 at the level
+  limit.
+- **Near-axis "bubbles" and fast spots are radial-weighting clones again** (as on 2026-11-23),
+  not the arc emission.
+  - From the arc to x = 0, the axis row matches its neighbours within 0.3%.
+  - Downstream of ~15 mm the axis cells are base cells (600 × 779 µm) holding only 3–6
+    particles, against `ppc_target` 20. Adaptation can't merge them further.
+  - Each particle that enters the axis row from row 1 becomes three identical copies (weight
+    ratio r_c = 900/300 µm). In the near-free-molecular far plume nothing separates the copies.
+    The axis row's dump-to-dump scatter is 1.6–2.3× that of rows 1–3.
+  - The plain mean of the dumps shows a one-cell streak. The pooled mean (`flow_mean`) removes
+    it. Means over x = 30–60 mm, 83 dumps:
+
+    | | axis row | row 1 | row 3 |
+    |---|---|---|---|
+    | u, plain mean of the dumps | 239 m/s | 207 | 189 |
+    | u, pooled | 172 | 172 | 173 |
+    | T, plain mean of the dumps | 212 K | 255 | 285 |
+    | T, pooled | 308 | 313 | 319 |
+
+    The pooled axis row is still ~4% denser than its neighbours (compare the open item on the
+    axis row of the plane inflow).
+  - Checked in SPARTA's source:
+    - `fix ave/grid` accumulates the raw tallies and normalises once, so a dump's u is not an
+      average of per-sample ratios;
+    - `post_weight()` clones and deletes without bias on average;
+    - emitted particles get their weight from `pre_weight()`, which runs after the start-of-step
+      fixes.
+
+    So clones add noise, not bias, to the pooled mean.
+  - Remedy: more particles. `ppc_target = 80` gives ~12 per axis cell, ~4.3M particles
+    (~0.9 GB) and ~11–12 h on 32 cores. Or average for longer.
+- **Too much mass through the nozzle in SPARTA.** ∫ρu·2πr dr over the pooled field:
+
+  | x (mm) | −6 | −3 | −1 | +0.3 | 5 | 20 | 60 | 110 |
+  |---|---|---|---|---|---|---|---|---|
+  | net axial flow (1e-6 kg/s) | 1.49 | 1.56 | 1.49 | 1.47 | 1.41 | 1.28 | 0.87 | 0.37 |
+
+  The downstream fall is gas pumped at the outer wall and recirculation. At the exit this is
+  ~1.47× SU2's 1.003e-6. The cause is the subsonic arc: the net flow is the emission (8.5× net)
+  minus what the DSMC gas returns to the arc. A return ~6.5% smaller than SU2's own backflow
+  (7.03e-6 instead of 7.51e-6 kg/s, inferred, not tallied) gives +49%. This is the
+  amplification the report's emit/net check warns about. One-way coupling needs the crossing
+  supersonic.
+- **Bug: pumped area includes walls inside the nozzle body.** `sparta/chamber.py`
+  `pumped_area()` uses the box from `xlo`. With the in-nozzle arc, xlo is −35.9 mm, and the outer
+  wall for x < 0 lies inside the body (the outline goes above the box from x_back to the
+  faceplate), where gas can't reach.
+  - It counted 0.0701 m² against ~0.0566 m² reachable (x ≥ 0), so 1.24× too much.
+  - The pump fraction came out 0.0856. For the reachable area it would be ~0.106 at SU2's mass
+    flow (Bi et al. used 0.12).
+  - Measured chamber static pressure: 0.181 Pa at r > 45 mm and 0.189 Pa at x > 100, r > 30 mm,
+    against the 0.125 Pa target.
+  - The simple wall-flux model predicts 0.125 × 1.47 × 1.24 ≈ 0.23 Pa, so it only roughly
+    accounts for the measured value.
+  - Fixed the same day (below).
+- **Comparison with Bi et al.** (Fig. 14: Pitot pressure against measurement). Our pooled field
+  was converted with their Eqs. 4–8: Rayleigh–Pitot for M > 1 with their low-Re correction
+  (Re_p from the 3 mm probe), the isentropic total pressure for M < 1. Their Eq. 10 subsonic
+  correction (Cp from Sreekanth 1968) is not applied, so our subsonic values are low. Their
+  values were read by eye off the figure. Script: scratch only (`pitot.py`, not kept).
+
+  | | ours | Bi et al. DSMC | ratio |
+  |---|---|---|---|
+  | axis, X = 0 | 8.9 Pa | 13 | 0.68 |
+  | axis, X = 10 | 4.1 | 2.6 | 1.58 |
+  | axis, X = 20 | 1.8 | 1.5 | 1.20 |
+  | axis, X = 30–60 (subsonic) | 0.42–0.23 | 0.75–0.33 | 0.56–0.69 |
+  | axis, X = 70–80 | 0.22–0.20 | 0.25–0.22 | 0.88–0.91 |
+  | X = 20–40, r = 10–30 mm | | | 0.77–1.20 |
+  | X = 20–80, r ≥ 40 mm (background) | 0.16–0.19 | 0.12–0.15 | 1.23–1.49 |
+  | X = 0, r = 6 mm | 4.6 | < 1 | |
+
+  - **What matches:** the plume's form. Supersonic out of the nozzle, subsonic by ~25–30 mm,
+    peak u 533 m/s (Bi et al. ~590), minimum T 131 K (~140), peak Mach 2.3 (~2.6).
+  - **What doesn't:** the mass flow (+47%), the background (+45–50%) and the exit profile (lower
+    on the axis, broader to the lip). The geometry was checked against their Fig. 2 and matches.
+  - The user judged the results "very similar"; quantitatively they are not yet.
+- **Bi et al., for reference** (Vacuum 214 (2023) 112228; `~/Documents/Papers/DSMC/Bi_NS-DSMC_2023.pdf`):
+  - setup: N₂, 4225 Pa plenum, 0.125 Pa chamber, 120 × 60 mm DSMC domain;
+  - solvers: Fluent laminar NS coupled one-way to dsmcFoam+ through a **plane 0.45 mm downstream
+    of the throat**, chosen where Kn ≤ 0.01 over more than half the radius;
+  - DSMC: VHS, SBT collisions, 3e5 molecules per particle, MaxRWF 1e4, dt 1e-8 s, 50k steps plus
+    10k sampling;
+  - outlet: absorbing walls with f = 0.12, giving ~0.1 Pa in their DSMC (0.125 Pa measured).
+
+  They also report noisier DSMC near the axis from radial weighting.
+- **Proposed next, not yet agreed:**
+  - fix `pumped_area()` to count only reachable walls;
+  - use plane coupling just past the throat (`coupling = "plane"`, `x_couple_D` ≈ −70), as Bi et
+    al. did, so the crossing is supersonic. The DSMC domain and cost hardly change: the arc
+    already reaches the wall at the throat;
+  - then rerun, with `ppc_target = 80` for a quieter axis.
+- **Done (same day): pumped area fixed, plane coupling after Bi et al.**
+  - `pumped_area(box, x_open)` counts the outer wall only from `x_open`, where the chamber gas
+    begins along it. `setup.py` passes the backplane (`xlo`) for an inserted nozzle, otherwise
+    max(xlo, 0): the faceplate, since `arc_body` and `outline` both cover `yhi` upstream of it.
+    The setup log now gives that x. Test: `tests/test_sparta_chamber.py`.
+  - Case file: `coupling = "plane"`, `x_couple_D = "auto"`, `breakdown_module =
+    "handoff.breakdown_2d"`, `breakdown_thresh_kn = 0.01`, `[breakdown] mass_fraction = 0.5`.
+    This is Bi et al.'s rule (half the section under Kn = 0.01), with two differences: Boyd's
+    Kn_GLL instead of their λ / local diameter, and half the mass flow instead of half the radius.
+  - **The margin matters.** The first plane over the limit is at −70.5 D (−35.24 mm). The
+    default `couple_margin_D = 1` puts the plane back in the straight throat (−35.75 mm): axis
+    M 1.03, 11% of the mass flow supersonic. That is the arc's problem again. With margin 0 the
+    plane sits on the station that is already over the limit (Kn 0.0103), and two checks flag.
+    `couple_margin_D = 0.05` (25 µm) puts it at **−35.27 mm**: Kn 0.0099, axis M ≈ 1.55, ~80% of
+    the mass flow supersonic, ~0.2 mm past the straight throat (Bi et al.: 0.45 mm past the
+    throat). All handoff checks pass. SPARTA's one-sided emission is 1.076e-6 against SU2's net
+    1.003e-6 kg/s (1.07×; the arc's was 8.5×), so the inflow hardly depends on what the DSMC gas
+    sends back.
+  - **SPARTA setup** (scratch run folder; `runs/` still holds the arc run), with `ppc_target = 80`
+    set by the user:
+    - box from −35.27 mm;
+    - 65,702 cells;
+    - fnum 2.24e16, raised from 1.44e16 by the 5e6 `max_particles` cap: 52 particles per refined
+      cell at the 10th percentile instead of 80;
+    - ~5e6 particles (~1 GB), dt 1.91e-9 s;
+    - pumped area 0.0566 m², f = 0.106.
+
+    The setup warns that 10,604 cells exceed λ/3 by up to 19× near the throat, at the level limit.
 
 ### 2026-12-02: arc emission at the wrong temperature; SPARTA version; sampling every N steps
 
@@ -365,7 +534,8 @@ after c8d321d).
 - **Particle counts scale with cell size under radial weighting:** with `global weight cell
   radius` the weight is r × dx, so small cells hold far more particles than a naive flux
   estimate suggests. setup.py's fnum accounts for it; hand-made test inputs must too.
-- **Clones and temperature bias:** see 2026-11-23 above.
+- **Clones and temperature bias:** see 2026-11-23 and 2026-12-08 above. Clones add noise, not
+  bias, to the pooled mean; only a plain average of dumps shows axis streaks.
 - **`surf_collide diffuse T acc`:** acc is the diffuse fraction; 1.0 = fully diffuse.
 
 ### Physics of the ASDEX capillary case
@@ -417,6 +587,9 @@ does, and measurements from particular cases.
   25,000-step hold, then adaptation); SPARTA reproduced the SU2 inflow within 1–4% away from the
   axis and the outer boundary, and the plume matched SU2 within 2–13% on the axis over the first
   25 mm. The run peaked at 3.3 M particles, about 220 MB per rank on 18 ranks.
+- **N₂ CD nozzle against Bi et al. 2023** (2026-12-08, log entry of that date): Pitot pressures
+  from the pooled DSMC field against their Fig. 14. The plume form matches. The mass flow (+47%,
+  subsonic arc crossing), the chamber background (+45–50%) and the exit-plane profile do not yet.
 - **Breakdown parameter** (`tests/test_breakdown_gll.py`): exponential, free-jet x⁻² and uniform
   density profiles with known answers, mean-free-path scaling with temperature, the threshold
   search, axis-node extraction; one test on `runs/ASDEX_capil_01`. `tests/plot_test_breakdown_gll.py`
@@ -539,7 +712,10 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
   A = πR² + 2πR(x_hi − x_lo), so p = 4ṄkT/(f c̄ A). For the 4 kPa N₂ nozzle (Ṅ ≈ 2.4e19 /s,
   12 × 6 cm chamber), 0.125 Pa needs f ≈ 0.12, Bi et al.'s value. Filling that chamber through the
   pump alone takes ~1.7 ms (~10⁶ steps), hence `fill`. The grid is sized for the SU2 density plus
-  the background.
+  the background. The cylinder term starts where the chamber gas does (`x_open`): the faceplate
+  (x = 0) with a flat one, the backplane with an inserted nozzle. Before 2026-12-08 it started at
+  the box's `xlo`, which counted wall inside the nozzle body when the coupling was inside the
+  nozzle (1.24× too much area in the N₂ case, so f too small and the chamber too high).
 - **Continuations:** the restart holds grid, particles, species, mixtures, global settings and the
   step; `in.continue` redefines the rest, works with a different rank count (`balance rcb cell`),
   restarts the averages (it runs without averaging up to the first multiple of `output_every` at
@@ -577,7 +753,14 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 - **DSMC pressure 10–30% below SU2** in the N₂ nozzle's diverging section (x = −34 to −18 mm),
   not investigated.
 - **Jets partly rarefied at the exit:** the N₂ nozzle's outer boundary layer is already
-  transitional at the exit plane; coupling from inside the nozzle would be needed.
+  transitional at the exit plane. Coupling from inside the nozzle is now possible (arc to the wall,
+  2026-12-08), but there the crossing is subsonic (next item).
+- **Subsonic arc crossing makes too much mass** (N₂ nozzle: +47%, 2026-12-08). One-way coupling
+  needs supersonic gas across the interface. The N₂ case now couples through a plane just past
+  the throat (2026-12-08); the arc stays for cases whose contour crosses supersonically. To check
+  after the rerun: mass flow out of the nozzle against SU2's, and the comparison with Bi et al.
+- **Sparse far-plume cells:** base cells downstream hold 3–6 particles at `ppc_target = 20`,
+  and the axis row is noisy (clones). Use `ppc_target` ≈ 80 or longer averaging.
 - **SU2 domain only where NS is valid** (proposed 2026-12-01).
 - 3D, or geometries that are not axisymmetric.
 

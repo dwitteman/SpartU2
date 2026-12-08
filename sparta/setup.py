@@ -108,7 +108,12 @@ def setup(case_path, runs_dir="runs") -> Path:
             walls = dict(T=T_wall, pts=ssurf.outline(x_w, r_w, box),
                          r_plane=float(r_w[0]), r_exit=float(r_w[-1]), n_wall=len(x_w) - 1)
             solid = ssurf.solid_test(x_w, r_w)
-    ch = schamber.chamber_model(case, gas, ho["mdot_net"], box)
+    # the outer wall (yhi) is in the gas from the backplane around an inserted nozzle, or from the
+    # faceplate (x = 0) with a flat one: upstream of it the nozzle body covers yhi (surf.arc_body,
+    # surf.outline), and those walls can't pump
+    inserted = bool(walls and walls.get("R_o"))
+    x_open = box[0] if inserted else max(box[0], 0.0)
+    ch = schamber.chamber_model(case, gas, ho["mdot_net"], box, x_open)
 
     def props(rho, T, u, v):
         n = rho / gas.mass

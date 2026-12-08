@@ -55,16 +55,20 @@ def background_composition(spec, beam) -> dict:
     return comp
 
 
-def pumped_area(box) -> float:
+def pumped_area(box, x_open=None) -> float:
     """Area [m2] of the pumped faces in the axisymmetric 3D chamber: the end disc (xhi) and
-    the outer cylinder (yhi)."""
+    the outer cylinder (yhi) from x_open, where the chamber gas begins along it (default the
+    box's xlo). With a flat faceplate and the box starting inside the nozzle, the outer wall
+    upstream of the faceplate (x = 0) lies inside the nozzle body: x_open = 0 leaves it out."""
     xlo, xhi, _, R = box
-    return math.pi * R**2 + 2 * math.pi * R * (xhi - xlo)
+    x0 = xlo if x_open is None else min(max(xlo, x_open), xhi)
+    return math.pi * R**2 + 2 * math.pi * R * (xhi - x0)
 
 
-def chamber_model(case, gas, mdot, box) -> dict:
+def chamber_model(case, gas, mdot, box, x_open=None) -> dict:
     """The [sparta] chamber settings, checked, with everything the input files need.
-    gas: the beam Gas; mdot: SU2 net mass flow into the DSMC domain [kg/s]; box: (xlo, xhi, ylo, yhi)."""
+    gas: the beam Gas; mdot: SU2 net mass flow into the DSMC domain [kg/s]; box: (xlo, xhi, ylo, yhi);
+    x_open: where the gas begins along the outer wall (pumped_area; default xlo)."""
     mode = get(case, "sparta", "chamber", "outflow")
     if mode not in MODES:
         die(f"sparta.chamber = {mode!r}: use one of {', '.join(MODES)}")
@@ -77,7 +81,7 @@ def chamber_model(case, gas, mdot, box) -> dict:
     if mode == "pump":
         T = float(get(case, "sparta", "pump_temp_K", T_wall))
         cbar = gas.mean_speed(T)
-        A = pumped_area(box)
+        A = pumped_area(box, x_open)
         N_in = mdot / gas.mass
         has_f, has_p = "pump_fraction" in case["sparta"], "pump_pres_pa" in case["sparta"]
         if has_f == has_p:
@@ -95,7 +99,8 @@ def chamber_model(case, gas, mdot, box) -> dict:
             if not 0 < f <= 1:
                 die("sparta.pump_fraction must be in (0, 1]")
             P = 4 * N_in * KB * T / (f * cbar * A)
-        ch.update(boundary="os as p", T=T, f=f, P=P, n_bg=P / (KB * T), A=A, N_in=N_in)
+        x0 = box[0] if x_open is None else min(max(box[0], x_open), box[1])
+        ch.update(boundary="os as p", T=T, f=f, P=P, n_bg=P / (KB * T), A=A, N_in=N_in, x_open=x0)
         if fill:  # beam gas at the expected chamber pressure
             ch["fill"] = dict(mix="fill", species=[(gas.species, 1.0)], n=P / (KB * T), T=T)
         return ch
@@ -204,7 +209,8 @@ def report(ch) -> str:
     if ch["mode"] == "outflow":
         return "chamber: outflow (xhi, yhi remove every particle)"
     if ch["mode"] == "pump":
-        return (f"chamber: pumped walls (xhi, yhi; {ch['A']:.4g} m2) at {ch['T']:g} K removing "
+        return (f"chamber: pumped walls (xhi, and yhi from x = {ch['x_open'] * 1e3:.4g} mm; {ch['A']:.4g} m2) "
+                f"at {ch['T']:g} K removing "
                 f"{ch['f']:.4g} of hits; jet {ch['N_in']:.4g} molecules/s -> chamber ~{ch['P']:.4g} Pa"
                 + ("; starts filled" if ch.get("fill") else "; starts empty"))
     comp = ", ".join(f"{b['id']} {b['frac']:.3g}" for b in ch["bg"])
