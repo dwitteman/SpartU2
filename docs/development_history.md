@@ -74,6 +74,34 @@ updates elsewhere in it.
 
 ## Log
 
+### 2026-12-09: 1 bar N₂ nozzle into vacuum: SU2 ramp diverged at 1 Pa; corrupt flow.vtu from Katana
+
+Case: `examples/cd_n2_1bar_vac.toml` (1 bar plenum, `sst`, back pressure 0.001 Pa, A_e/A_t = 16).
+
+- **`su2_init` diverged at the 1 Pa step**, on Katana and on the PC alike, with the old
+  `init_cfl_max = [20, 20, 50, 100, 100, …]`. The 10000 → 10 Pa steps converged
+  (rms[Rho] < −12). At 1 Pa the CFL climbed 1.2 → 100 in 28 iterations, 23 non-physical points
+  appeared by iteration 50 and SU2 stopped with "SU2 has diverged (NaN detected)" at ~68. The
+  `Interrupt signal (15)` that follows in `su2.log` is MPI killing the other ranks, not the
+  cause. Same mechanism as the 2026-12-01 cold starts; the 10 Pa step had already dropped to
+  the 0.5 CFL floor before recovering.
+- **Capped CFL:** the 1 Pa step restarted from the 10 Pa solution at CFL ≤ 20 ran its 20,000
+  iterations without diverging but levelled off at rms[Rho] ≈ −7.9 with the CFL mostly at its
+  0.5 floor. `init_cfl_max` is now `[20, 20, 50, 50, 50, …]`. The remaining steps were run as a
+  chain of `su2_restart` jobs on Katana (`BACK_PRES` = 0.1, 0.01, 0.001 Pa; 40k, 50k, 100k
+  iterations; `qsub -W depend=afterok:<id>` through `hpc.sh submit … --`), all at CFL ≤ 50, all
+  clean: rms[Rho] −8.6, −8.9, −9.2. Final state: Mach up to 12, pressure down to 0.016 Pa.
+  `su2_init` can't resume partway (it re-meshes and starts from rest), so a ramp is continued
+  with `su2_restart` one pressure at a time.
+- **Katana's SU2 is 8.6.0, the PC's 8.5.0, and 8.6.0 wrote a corrupt `flow.vtu`.** In all three
+  Katana files the `types` array was garbage for the last 1141 of 4564 cells (exactly the last
+  quarter: codes 0, 21, 60, 140, 209 …); points, offsets and the set of cells in the
+  connectivity were right (the cell order differs from the PC's, as expected with other rank
+  counts). ParaView 6.0.1 segfaults on it ("Cell type UnknownClass(209) is not a 3D cell").
+  `restart_flow.dat` is not affected. Repaired by setting every type to 9 (quad, as the mesh
+  is); the originals are kept as `flow.vtu.corrupt`. Not yet reproduced or checked upstream.
+  The handoff reads `flow.vtu`, so this matters beyond viewing.
+
 ### 2026-12-08: coupling inside the diverging section; first full N₂ nozzle run; comparison with Bi et al.
 
 Case: `examples/cd_n2_4kpa_0p125pa.toml`, the conditions of Bi et al. 2023 (below), with the
@@ -485,7 +513,10 @@ derived 1.026e-6 kg/s from their pumping speed.
 - **Cold starts into near vacuum need a capped CFL.** The adaptive CFL multiplies by 1.2 per
   iteration while the residual looks fine; from rest it reaches 5000 in ~150 iterations and the
   start-up transient then diverges. Use `su2_init` (coarse, first order, CFL ≤ 20–100, back
-  pressure ramped down).
+  pressure ramped down). The same applies to each step of the ramp: at 1 bar into vacuum the
+  10 → 1 Pa step diverged at CFL 100 and held at 50 or less (2026-12-09).
+- **Check a `flow.vtu` written by Katana's SU2 8.6.0:** its cell types came out corrupt
+  (2026-12-09). All types should be 9 (quad) on these meshes.
 - **The Venkatakrishnan limiter's threshold has units.** SU2 v8 sets ε² = (K · L)³ with
   K = `VENKAT_LIMITER_COEFF` = 0.05 and L fixed at 1 m in the code, compared with squared
   differences of the primitive variables. In a dimensional SI case spanning 10⁵ to 10⁻³ Pa,
@@ -762,6 +793,8 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 - **Sparse far-plume cells:** base cells downstream hold 3–6 particles at `ppc_target = 20`,
   and the axis row is noisy (clones). Use `ppc_target` ≈ 80 or longer averaging.
 - **SU2 domain only where NS is valid** (proposed 2026-12-01).
+- **Same SU2 on the PC and Katana:** Katana has 8.6.0 (corrupt `flow.vtu` cell types,
+  2026-12-09), the PC 8.5.0. Pin one upstream release on both.
 - 3D, or geometries that are not axisymmetric.
 
 ## Working conventions

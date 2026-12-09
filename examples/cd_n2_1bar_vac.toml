@@ -55,7 +55,7 @@ limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md
 # [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
 init_coarsen = 4
 init_back_pres_pa = [10000, 1000, 100, 10, 1, 0.1, 0.01]             # then back_pres_pa (0.04)
-init_cfl_max = [20, 20, 50, 100, 100, 100, 100, 100]             # per step; the last value repeats
+init_cfl_max =      [20, 20, 50, 50, 50, 50, 50, 50]             # per step; the last value repeats
 init_iterations = [20000, 20000, 20000, 20000, 20000, 40000, 50000, 100000]
 
 [handoff]
