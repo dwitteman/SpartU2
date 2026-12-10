@@ -14,7 +14,7 @@ Code and usage are documented in the READMEs: [README.md](../README.md),
 
 ---
 
-## Current status (2026-12-02; N₂ nozzle 2026-12-08)
+## Current status (2026-12-02; N₂ nozzle 2026-12-08; ASDEX SU2 second order 2026-12-10)
 
 **Also in progress (2026-12-08): the N₂ CD nozzle of Bi et al.** (`examples/cd_n2_4kpa_0p125pa.toml`).
 SU2 second order converged on the fine mesh. The handoff runs along an arc inside the diverging
@@ -33,12 +33,14 @@ SPARTA chamber as an argon reservoir.
 **Where it stands:**
 - **SU2 first order** (Roe, no MUSCL) converges cleanly on the full mesh, but its mass flow is
   14% low (3.38e-6 kg/s): numerical viscosity in a tube 165 diameters long. Not publishable.
-- **SU2 second order** stalls with every scheme tried. Roe: CFL pinned at its 0.5 floor after
-  ~2000 iterations. HLLC: gets further, reaches the right mass flow (3.85e-6 kg/s, matching an
-  earlier second-order Roe run and within 2% of the laminar-tube estimate), but leaves a train of
-  numerical shocklets just upstream of the exit and ends with its CFL pinned too. Its near-field
-  plume agrees with Roe second order to ~1%, and a handoff from it passes every check (arc mass
-  flow 3.866e-6 vs inlet 3.855e-6 kg/s), so it is usable but not clean.
+- **SU2 second order** (2026-12-10): Roe with MUSCL converged by the inlet mass flow on Katana,
+  3.856e-6 kg/s (flat to 5 figures from ~400,000 iterations), even though its CFL sat at the 0.5
+  floor from iteration 107. The near field the handoff uses had stopped changing. rms[Rho] stays
+  at −8.65 because of ~10 nodes at the inlet/wall corner (log 2026-12-10); a restart with the
+  limiter frozen is running to test whether that corner is limiter chatter. Earlier
+  (2026-12-01), HLLC reached the same mass flow but left a train of numerical shocklets just
+  upstream of the exit and ended with its CFL pinned too; a handoff from it passed every check
+  (arc mass flow 3.866e-6 vs inlet 3.855e-6 kg/s).
 - **Prime suspect for the stalls:** the slope limiter's threshold is an absolute number in SI
   units (see Findings, SU2). A first coarse-mesh test of Venkatakrishnan vs Barth–Jespersen vs
   Barth–Jespersen frozen after 3000 iterations was inconclusive (run too slowly; see the log)
@@ -55,8 +57,9 @@ SPARTA chamber as an argon reservoir.
 0. Build SPARTA `dc8edf99` on the PC too (PATH in ~/.bashrc), then a fresh `sparta` run of the
    ASDEX case (the grid was adapted to the hot plume) with `sample_every = 10`; check the coupling
    with `sparta/arc_check.py`.
-1. Get a converged second-order solution: Barth–Jespersen limiter, frozen once the flow has
-   formed (`LIMITER=BARTH_JESPERSEN LIMITER_ITER=…`), restarting from the first-order solution.
+1. Get a converged second-order solution. Done by the inlet mass flow (Roe, 2026-12-10). For a
+   clean residual: Venkatakrishnan frozen after 1000 iterations (`LIMITER_ITER=1000`, running
+   2026-12-10); if that doesn't clear the inlet corner, Barth–Jespersen frozen the same way.
 2. Restrict the SU2 domain to where Navier–Stokes is valid (the arc reaches ~2.1 mm on the axis
    and ~0.56 mm in radius) instead of the full 130 × 50 mm near-vacuum chamber; SPARTA keeps the
    whole chamber. Removes the region where the second-order runs go non-physical, is physically
@@ -67,12 +70,56 @@ SPARTA chamber as an argon reservoir.
    isothermal-tube mass flow (`lib/capillary.py`) and with free-jet centreline scaling; the
    known artefacts (axis density row, lip-corner wall temperature) shown to shrink with the mesh.
 
-**Uncommitted at the time of writing (2026-12-08):** this file's 2026-12-08 entry and the matching
-updates elsewhere in it.
+**Uncommitted at the time of writing (2026-12-10):** this file's 2026-12-10 entry and the matching
+updates elsewhere in it, and `docs/commands.md`.
 
 ---
 
 ## Log
+
+### 2026-12-10: ASDEX capillary second order converged by mass flow; inlet-corner residual; command reference
+
+Case: `examples/ASDEX_Cap_D2_Ar.toml`, full mesh, run on Katana (SU2 8.6.0, 64 ranks,
+0.0087 s per iteration) through `hpc.sh`.
+
+- **First order (`su2_refine`, `archive/1/`):** 300,000 iterations, Roe, CFL ≤ 100 (at its cap
+  throughout). rms[Rho] −10.45, inlet mass flow 3.3764e-6 kg/s and flat. Converged; 14% low, as
+  expected of first order.
+- **Second order (`su2_restart MUSCL=YES CFL_MAX=100`):** Roe, Venkatakrishnan limiter not frozen.
+  The CFL fell to its 0.5 floor at iteration 107 and never left it. The inlet mass flow still
+  converged: up from 3.376e-6 to a peak of 3.8667e-6 kg/s at ~140,000 iterations, then down to
+  **3.8564e-6**, flat to 5 figures from ~400,000 (stopped at ~470,000, about 70 minutes). That
+  matches the HLLC run and the earlier second-order Roe run (3.85–3.855e-6) and is 2% below the
+  laminar isothermal-tube estimate (3.94e-6). No non-physical points; no temperature above
+  300.8 K away from the lip corner. On the axis at x = 1 and 2 mm (inside the arc): Mach 4.82 and
+  6.70, T 54.5 and 30.8 K, the same at 114,500 and 468,900 iterations. So the CFL floor slows
+  Roe second order but doesn't stop it: given ~400,000 iterations it reaches the answer.
+- **rms[Rho] stuck at −8.65 from ~265,000 iterations, by one corner.** `Residual_Density` in
+  `flow.vtu`: 97% of the sum of squares is in 10 nodes where the inlet plane meets the capillary
+  wall (x = −66 to −65.7 mm, r = 0.18–0.19 mm; |res| up to 3.3e-7 against ≤ 7.5e-9 anywhere
+  else). Without that corner the rms would be −9.51. First order has nothing there (1e-17), so
+  it comes from the second-order reconstruction. Suspected cause: the Venkatakrishnan limiter
+  switching on and off at the corner, where the velocity drops from its inlet value to zero at the
+  wall across a few cells at 96 kPa and the limiter's absolute SI threshold is far below the local
+  differences (Findings, SU2). Probably also what holds the CFL at its floor. Test running:
+  `su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=100 SU2_ITER=100000` (limiter frozen after 1000
+  iterations of the restart). Result to add here; check that the inlet mass flow stays 3.856e-6.
+- **Far chamber still changing, outside the arc.** Between 114,500 and 468,900 iterations, Mach on
+  the axis at x = 12 mm went 8.6 → 10.4 and the pressure 0.195 → 0.141 Pa. Further downstream the
+  jet recompresses (x = 20–40 mm: Mach 2–3.6, 0.3–0.5 Pa, 80–150 K, against a 0.04 Pa back
+  pressure; first order shows it too), and the outlet mass flow (−4.54e-6 kg/s, more than the
+  inlet's) is still drifting. None of it is upstream of the arc (~2 mm). Another argument for the
+  smaller SU2 domain (Current status, next step 2).
+- **Katana's SU2 8.6.0 `flow.vtu` was fine this time:** cell types all 9 in both the first- and
+  second-order files. The 2026-12-09 corruption isn't systematic; keep checking.
+- **`docs/commands.md`:** every command for running SpartU2, including each SU2 stage on the
+  cluster through `hpc.sh`. Mistakes made on the way, now covered there: `hpc.sh` takes the case
+  and stages as arguments (`bash hpc.sh submit $CASE su2_init`), not as `CASE=`/`STAGES=`
+  variables like `run_case.sh`; `su2_refine` needs `FROM=N` and the full mesh, so on the cluster
+  it goes as `"su2_setup su2_refine" FROM=4`; jobs submitted in a row don't wait for each other
+  (`-- -W depend=afterok:<id>`).
+- **README inaccuracy (not yet fixed):** it says the per-run SU2 settings change `su2.cfg` "for that
+  run only". `run_case.sh` writes them into the folder's `su2.cfg`, where later runs keep them.
 
 ### 2026-12-09: 1 bar N₂ nozzle into vacuum: SU2 ramp diverged at 1 Pa; corrupt flow.vtu from Katana
 
@@ -517,6 +564,10 @@ derived 1.026e-6 kg/s from their pumping speed.
   10 → 1 Pa step diverged at CFL 100 and held at 50 or less (2026-12-09).
 - **Check a `flow.vtu` written by Katana's SU2 8.6.0:** its cell types came out corrupt
   (2026-12-09). All types should be 9 (quad) on these meshes.
+- **A second-order residual stuck at one value can be a few nodes.** In the ASDEX capillary, 10
+  nodes at the inlet/wall corner held rms[Rho] at −8.65 while everything else had converged
+  (2026-12-10). Before calling a run stalled, find where `Residual_Density` in `flow.vtu` is, and
+  judge convergence by the inlet mass flow and the field inside the arc.
 - **The Venkatakrishnan limiter's threshold has units.** SU2 v8 sets ε² = (K · L)³ with
   K = `VENKAT_LIMITER_COEFF` = 0.05 and L fixed at 1 m in the code, compared with squared
   differences of the primitive variables. In a dimensional SI case spanning 10⁵ to 10⁻³ Pa,
@@ -776,7 +827,8 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 
 ## Open items
 
-- **Second-order SU2 for the argon case** (see Current status).
+- **Second-order SU2 for the argon case:** converged by mass flow (2026-12-10); residual held by
+  the inlet corner, frozen-limiter test running.
 - **Arc near the lip:** DSMC just outside the arc is thinner than SU2 (n 0.3–0.7) and returns
   less gas, so the net inflow is 2% high. Cells there are ~60× the mean free path.
 - **Particle weights under grid adaptation** (`global weight cell radius/only`; see SPARTA notes).
