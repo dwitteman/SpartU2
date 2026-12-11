@@ -70,12 +70,59 @@ SPARTA chamber as an argon reservoir.
    isothermal-tube mass flow (`lib/capillary.py`) and with free-jet centreline scaling; the
    known artefacts (axis density row, lip-corner wall temperature) shown to shrink with the mesh.
 
-**Uncommitted at the time of writing (2026-12-10):** this file's 2026-12-10 entry and the matching
-updates elsewhere in it, and `docs/commands.md`.
+**Uncommitted at the time of writing (2026-12-11):** `Analysis/` (composite field, divergence,
+ParaView views, figures) and this file's 2026-12-11 entry.
 
 ---
 
 ## Log
+
+### 2026-12-11: ASDEX DSMC 3M-step run reviewed; Analysis scripts (composite, divergence, ParaView views)
+
+Run: `runs/ASDEX_cap_D2_Ar/sparta`, `ppc_target = 80`, fnum 1.9e16, 1M-step hold, 2M averaged
+steps (99 dumps, 1.08M to 3.04M), 2.25 h on 64 ranks on Katana.
+
+- **D2 "hot spot" at the lip is the coupling, not a fault.** The Kn_GLL = 0.05 arc runs from
+  2.1 mm downstream on the axis to within microns of the lip, so DSMC starts at near-exit
+  conditions there (n 2.5e24, T 285 K). Per unit area the lip end of the arc emits about 18× the
+  axis end, and the lines within ~0.2 mm of the lip inject a quarter of the D2. In a SPARTA-only
+  view the core inside the arc is blank, so the lip looks like the brightest source. The DSMC/SU2
+  density ratio over the 11,439 cells with SU2 n > 1e22 is 0.86 / 0.98 / 1.02 (5th/50th/95th
+  percentile), largest 1.35 in one lip cell.
+- **Statistics:** the run is stationary (first and second halves of the average agree to ~1%).
+  The standard error of the 99-dump mean of n_D2 is 0.2–0.4% to x = 20 mm and 1.8% at 40 mm on
+  the axis. T_D2 is far noisier near the axis (8–12% at 20 mm, 18% at 40 mm, 29% at 70 mm):
+  sparse 650 µm base cells (~30 independent samples per dump at 40 mm), radial-weighting clones,
+  and a heavy tail (a single slow chamber D2 in an 8 K, 2000 m/s beam adds hundreds of K).
+  Halving the noise takes 4× the steps; continue from the restart (`STAGES=sparta_restart
+  TARGET=...`) and pool with `MEAN_FROM=1080000`.
+- **Analysis scripts** (`Analysis/`, see its README): `composite.py` samples SU2 inside the arc
+  (and in the capillary) and the SPARTA mean outside onto one stretched rectilinear grid
+  (`analysis/composite.vtr`, 927 × 438 points, 5–200 µm); `divergence.py` takes mass flux through
+  spheres about the exit and radial-profile widths; `plots.py` draws them; `under_over_lay.py`
+  writes a ParaView state (SU2 above the axis, DSMC below, or the composite; whole-chamber and
+  near-field views) and opens it with `paraview --state`.
+  - `vtkProbeFilter` misses points on the SPARTA mean: its point-based cell search can't walk
+    between cells that have separate corners (as `flow_mean` has), and a cell-locator strategy
+    did worse. The SPARTA cells are axis-aligned rectangles with one value each, so
+    `composite.py` rasterizes them instead (exact, 1.5 s). SU2 is still probed.
+  - ParaView log colour maps need `MapControlPointsToLogSpace()` after the range is set, and
+    `ColorBy` resets the range, so set it last.
+  - The scripts work for any gas and coupling: species from `in.sparta`, so He gets γ = 5/3.
+    Per-species columns are used only with several species. The DSMC region is the SPARTA box less
+    its `read_surf` outline; the interface is the arc's type-2 lines or the xlo inflow plane; walls
+    come from the SU2 wall markers. Field names are gas-neutral (`n_jet`, `T_jet`, ...). Checked on
+    this run and on `runs/Archive/cd_n2_4kpa_0p125pa` (N₂, one species, plane coupling, pump chamber).
+    With one species, density widths are taken above the chamber fill density (`--baseline auto`).
+    In that N₂ run, the jet at 40–70 mm is barely above the 0.125 Pa fill and the far field is
+    noisy, so its density widths there mean little. The spheres carry 0.97–0.98 of the inlet flow.
+- **Divergence (composite):** half-angles holding 50 / 90 / 95% of the D2 mass flow are 36–37° /
+  62–65° / 71–73° for R = 5–40 mm, peaking factor κ = 1.5–1.6; mass-flux HWHM grows at 28.6°
+  (virtual origin x = −0.6 mm). SU2 alone is narrower (48–54° for 90%) and its far plume is wrong:
+  continuum shock structure, with the axis velocity falling from 2050 to 1200 m/s past x = 10 mm
+  where the DSMC beam keeps going.
+- **Mass flow through the spheres is 1.033–1.038× the SU2 inlet flow**, against 1.009–1.017
+  for SU2 alone: the one-sided arc emission adds about 3.5% net D2 (see the lip item in Open items).
 
 ### 2026-12-10: ASDEX capillary second order converged by mass flow; inlet-corner residual; command reference
 
@@ -830,7 +877,9 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 - **Second-order SU2 for the argon case:** converged by mass flow (2026-12-10); residual held by
   the inlet corner, frozen-limiter test running.
 - **Arc near the lip:** DSMC just outside the arc is thinner than SU2 (n 0.3–0.7) and returns
-  less gas, so the net inflow is 2% high. Cells there are ~60× the mean free path.
+  less gas, so the net inflow is 2% high. Cells there are ~60× the mean free path. In the
+  ASDEX 3M-step run (2026-12-11, ppc 80) the cells by the lip match SU2 to 0.88–1.17, but the
+  D2 mass flow through spheres downstream is 3.5% above the SU2 inlet flow.
 - **Particle weights under grid adaptation** (`global weight cell radius/only`; see SPARTA notes).
 - **Axis row of the SPARTA plane inflow 14% high**, unexplained.
 - **DSMC pressure 10–30% below SU2** in the N₂ nozzle's diverging section (x = −34 to −18 mm),
