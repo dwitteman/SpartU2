@@ -14,7 +14,7 @@ Code and usage are documented in the READMEs: [README.md](../README.md),
 
 ---
 
-## Current status (2026-12-02; N₂ nozzle 2026-12-08; ASDEX SU2 second order 2026-12-10)
+## Current status (2026-12-02; N₂ nozzle 2026-12-14; ASDEX SU2 second order 2026-12-10)
 
 **Also in progress (2026-12-08): the N₂ CD nozzle of Bi et al.** (`examples/cd_n2_4kpa_0p125pa.toml`).
 SU2 second order converged on the fine mesh. The handoff runs along an arc inside the diverging
@@ -22,8 +22,8 @@ section, and the first full SPARTA run finished on Katana. The plume has the rig
 SPARTA carries 47% more mass than SU2 (the arc crossing is subsonic), and the chamber sits at
 0.18 Pa instead of 0.125 (that excess mass, plus a pumped-area bug). Since then (same day) the
 pumped area is fixed and the case couples through a supersonic plane just past the throat
-(Kn_GLL = 0.01, after Bi et al.); set up and checked in scratch, ready to run on Katana (log
-2026-12-08).
+(Kn_GLL = 0.01, after Bi et al.). **That run is done (2026-12-14): mass flow within 2% of SU2,
+chamber 0.12 Pa, peak u and min T match Bi et al.; Pitot comparison still to redo** (log 2026-12-14).
 
 **Case in progress:** `examples/ASDEX_Cap_D2_Ar.toml` (runs/ASDEX_cap_D2_Ar). D₂ from a 1 bar
 plenum through a 0.4 mm × 66 mm capillary whose body (4 mm outer diameter) sticks 30 mm into a
@@ -37,7 +37,8 @@ SPARTA chamber as an argon reservoir.
   3.856e-6 kg/s (flat to 5 figures from ~400,000 iterations), even though its CFL sat at the 0.5
   floor from iteration 107. The near field the handoff uses had stopped changing. rms[Rho] stays
   at −8.65 because of ~10 nodes at the inlet/wall corner (log 2026-12-10); a restart with the
-  limiter frozen is running to test whether that corner is limiter chatter. Earlier
+  limiter frozen after 1000 iterations cleared it (rms[Rho] −10.19) and let the CFL rise to its
+  cap (log 2026-12-10, result). Earlier
   (2026-12-01), HLLC reached the same mass flow but left a train of numerical shocklets just
   upstream of the exit and ended with its CFL pinned too; a handoff from it passed every check
   (arc mass flow 3.866e-6 vs inlet 3.855e-6 kg/s).
@@ -76,6 +77,87 @@ ParaView views, figures) and this file's 2026-12-11 entry.
 ---
 
 ## Log
+
+### 2026-12-14: N₂ nozzle 4225 Pa, plane-coupled SPARTA run reviewed; Analysis/massflow.py
+
+Case: `examples/cd_n2_4kpa_0p125pa.toml`, the plane-coupled run set up on 12-08 (plane at
+−35.27 mm, `ppc_target = 80`, fnum 2.24e16, pump fraction 0.106), run on Katana (32 ranks,
+SPARTA `dc8edf99`): 800k-step hold, adaptation, then 1.99M averaged steps in 7.6 h, 4.2M
+particles; pulled to `runs/cd_n2_4kpa_0p125pa/sparta`. Mean from step 880,000
+(`MEAN_FROM=880000 bash sparta/to_paraview.sh runs/cd_n2_4kpa_0p125pa/sparta`), then
+`composite.py`, `divergence.py`, `plots.py` (system python3: the venv has no vtk).
+
+- **Mass flow fixed.** N₂ through spheres about the exit: 1.011e-6 (10 mm), 1.014e-6 (20 mm),
+  1.020e-6 kg/s (40 mm), against SU2's inlet 0.996e-6: +1.5–2.4%, where the arc run gave +47%.
+- **Chamber pressure on target:** 0.117 Pa at r > 45 mm, 0.122 Pa at x > 100 mm and r > 30 mm,
+  0.121 Pa at x = 20–80 mm, r ≥ 40 mm (target 0.125; the arc run had 0.18–0.19).
+- **Centreline.** At the coupling plane DSMC and SU2 agree (n 3.20 vs 3.28e23, M 1.58 vs 1.55).
+  Both expand to M ≈ 2.3, u ≈ 580 m/s, T ≈ 152 K at x ≈ −32 mm, then slow down in the long
+  diverging section (the viscous layer fills it). SU2 goes subsonic on the axis from ~−22 mm
+  (M 0.73 at −10 mm) and leaves the nozzle at M 0.93, n 1.13e21. DSMC stays near sonic (min M
+  0.89) and leaves at M 1.33, n 6.2e20 (0.55× SU2), reaching M 2.0, u 495 m/s at x ≈ 8 mm before
+  decaying to the chamber. So the open item "DSMC pressure 10–30% below SU2 in the diverging
+  section" is real and is rarefaction: continuum NS over-predicts the slowdown there, which is
+  why the coupling has to sit at the throat.
+- **Against Bi et al.:** peak u 592 m/s (theirs ~590), min T 143 K (~140), peak Mach 2.39
+  (~2.6). The Pitot comparison (Fig. 14) is still to redo: the 12-08 `pitot.py` was scratch only.
+- **Divergence** (composite): mass-flux HWHM far-field angle 27.1° (SU2 alone 29.7°); 90% of
+  the flow within 61–69° of the axis.
+- **Pitot comparison redone with a kept script, `Analysis/pitot.py`.** Bi et al. Eqs. 4–9 as
+  printed (Sec. 4.2; Eq. 5 is log10 and continuous at Re_p = 7.26). Their subsonic Eq. 10 needs
+  Sreekanth's (1968) Cp(Re, S), which we don't have; the free-molecular orifice-probe limit is
+  used instead where Kn_p ≥ 1 (the chamber, Kn_p ~ 15; probe wall 300 K). Eq. 10 prints
+  "+ p_pitot"; taken as + static p (the usual Cp definition). Axis, against the 12-08 by-eye
+  values of their DSMC (`analysis/bi2023_fig14_byeye.csv`):
+
+  | x (mm) | 0 | 10 | 20 | 30 | 60 | 80 |
+  |---|---|---|---|---|---|---|
+  | ours P* (Pa) | 6.8 | 2.8 | 1.23 | 0.50 | 0.225 | 0.167 |
+  | Bi DSMC | 13 | 2.6 | 1.5 | 0.75 | 0.33 | 0.22 |
+
+  Agreement at 10–20 mm (supersonic); at 30 mm, just past M = 1, 0.66×. Low at the exit (the jet is narrower than the 3 mm probe,
+  and our exit Mach is lower) and ~0.7× in the subsonic far field, where the probe correction
+  dominates (P*/P_ideal 1.2–1.5) and ours is not theirs. The two corrections differ across M = 1,
+  so the curves step there (×2–2.6 supersonic vs ×1.2–1.5 subsonic). Next: digitize Fig. 14
+  (experiment and their DSMC, axis and X = 0–80 mm radial lines) and pass it with `--ref`;
+  Sreekanth's paper would settle the subsonic correction.
+- **New `Analysis/massflow.py`:** SU2 mass flow through x = const control volumes (plane plus
+  the outlet upstream of it) against the inlet; needs only the SU2 solution. Results for both
+  cases are in the next entry.
+
+### 2026-12-14: SU2 mass imbalance is the axisymmetric discretization, not convergence; CFL 1000
+
+- **CFL cap 1000 with the limiter frozen** works (details under 2026-12-10): the solution stops
+  changing by ~10,000 iterations instead of 100,000+. Use `LIMITER_ITER=1000 CFL_MAX=1000` for
+  second-order restarts.
+- **Where the 7% extra mass appears (ASDEX, second order, new `su2/flow.vtu`).** Control volumes
+  from the inlet to x = const, flux through the plane plus out through the outlet's top edge
+  upstream of it (scratch script, linear interpolation of ρu, ρv):
+
+  | x (mm) | −60 | −30 | −10 | −0.1 | +0.5 | 1 | 2 | 5 | 10 | 20 | 30 | 50–100 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | vs inlet | +0.2% | +0.3 | +0.6 | +1.8 | +3.2 | +3.7 | +4.1 | +4.6 | +5.2 | +6.5 | +7.3 | +7.3 |
+
+  The integral over the outlet reproduces SU2's MARKER_ANALYZE value (4.1299e-6 vs 4.1298e-6),
+  so it is not a measurement error. The mass is made at the exit and in the expanding jet out to
+  ~30 mm; beyond that it is conserved. At the arc (~1–2 mm) the jet already carries ~3–4% more
+  than the inlet.
+- **First order is much worse:** `archive/1` (Roe first order, rms[Rho] −10.45, "converged")
+  has a 35% imbalance, and the flow grows 7.7% *inside the capillary* (3.366 → 3.626e-6 along
+  the tube, node columns) against 0.4% at second order.
+- **Cause: SU2's axisymmetric formulation.** `flow_sources.cpp` adds the axisymmetric terms as
+  a source, yinv·Volume·ρv, to planar finite-volume fluxes. That conserves the planar integral,
+  not ∫ρu·2πr dr; the numerical dissipation in the planar flux has no r-weighted counterpart.
+  So the error scales with numerical dissipation (first order ≫ second order) and should
+  shrink with mesh refinement. Mass balance is a discretization-error measure here (use it in
+  the mesh study), not a convergence test.
+- **N₂ nozzle 4225 Pa (`runs/cd_n2_4kpa_0p125pa/su2`):** SU2 log net −3.18e-7 on 9.98e-7 (32%).
+  Same check, plane only (x < 0 up to the nozzle wall): +0.6% at the throat and +0.66% at the
+  coupling plane (−35.27 mm), +2% at −10, +3.9% at −1 mm, +11% at 20 mm. The plane handoff is
+  upstream of the gain.
+- **N₂ nozzle 1 bar into vacuum (`runs/cd_n2_1bar_vac/su2_coarse4`):** the ramp finished at
+  0.001 Pa (first order, SST, coarse 4×, rms[Rho] −9.24); inlet 3.69e-5, outlet −6.77e-5 kg/s
+  (84% imbalance, first order on a coarse mesh). Not yet refined to the full mesh.
 
 ### 2026-12-11: ASDEX DSMC 3M-step run reviewed; Analysis scripts (composite, divergence, ParaView views)
 
@@ -150,7 +232,28 @@ Case: `examples/ASDEX_Cap_D2_Ar.toml`, full mesh, run on Katana (SU2 8.6.0, 64 r
   wall across a few cells at 96 kPa and the limiter's absolute SI threshold is far below the local
   differences (Findings, SU2). Probably also what holds the CFL at its floor. Test running:
   `su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=100 SU2_ITER=100000` (limiter frozen after 1000
-  iterations of the restart). Result to add here; check that the inlet mass flow stays 3.856e-6.
+  iterations of the restart).
+- **Result: freezing the limiter unpinned the CFL** (`su2/`, finished 2026-12-10, read 2026-12-14).
+  The CFL sat at 0.5 until the limiter froze at iteration 1000, then went to its 100 cap by 1500 and
+  stayed there; rms[Rho] −8.55 → −9.57 within 500 iterations, −10.19 at 100,000 (the unfrozen run
+  ended at −8.62 after 527,771). Inlet mass flow 3.8573e-6 kg/s (+0.02%). So limiter chatter held
+  the CFL at its floor, and the CFL cap (100) is now the limit. But inlet and outlet still don't
+  balance: outlet −4.1456e-6 kg/s, 7.5% more than the inlet, shrinking only ~2× per 100k
+  iterations. Not converged by mass balance.
+- **CFL cap 1000** (2026-12-14, PC, 18 ranks, `su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000
+  SU2_ITER=20000`, previous run in `archive/5/`; LINSOL_ITER/LINSOL_RESIDUAL added to the output):
+  stable, no non-physical points. CFL at 1000 from the limiter freeze to ~11,000, using ~20 FGMRES
+  iterations (residual reduced 1e-4, within the 50 allowed); 0.13 s/iteration against ~0.026 at
+  low CFL. rms[Rho] −10.31 at 20,000. Inlet 3.8581e-6 kg/s. After ~11,000 the residual is flat and
+  the adaptive CFL cycles between 0.5 and the cap (the linear solver still converges, so it is the
+  stalled residual, not the linear solve, that knocks it down): the solution has reached its floor.
+  35 minutes in all.
+- **The 7% mass imbalance is steady, not draining.** Fitting net = a + b·exp(−iter/τ): CFL ≤ 100
+  run → −2.85e-7 kg/s (7.4% of the inlet), τ = 29,000 iterations; CFL ≤ 1000 → −2.72e-7 (7.0%),
+  τ = 4,300; at 20,000 it is −2.718e-7. More iterations will not close it. Suspects: SU2's
+  MARKER_ANALYZE mass flow (node values of ρu·2πr on a coarse, highly non-uniform outlet), or mass
+  not conserved in the non-physical far chamber. The arc agreed with the inlet to 0.3% (12-01), so
+  it arises downstream of the arc. Next: integrate the mass flow across x sections in flow.vtu.
 - **Far chamber still changing, outside the arc.** Between 114,500 and 468,900 iterations, Mach on
   the axis at x = 12 mm went 8.6 → 10.4 and the pressure 0.195 → 0.141 Pa. Further downstream the
   jet recompresses (x = 20–40 mm: Mach 2–3.6, 0.3–0.5 Pa, 80–150 K, against a 0.04 Pa back
@@ -313,7 +416,7 @@ derived 1.026e-6 kg/s from their pumping speed.
   - **What doesn't:** the mass flow (+47%), the background (+45–50%) and the exit profile (lower
     on the axis, broader to the lip). The geometry was checked against their Fig. 2 and matches.
   - The user judged the results "very similar"; quantitatively they are not yet.
-- **Bi et al., for reference** (Vacuum 214 (2023) 112228; `~/Documents/Papers/DSMC/Bi_NS-DSMC_2023.pdf`):
+- **Bi et al., for reference** (Vacuum 214 (2023) 112228; Zotero: `C:\Users\z5605252\Zotero\storage\KG9HUBYW\Bi et al. - 2023 - …pdf`):
   - setup: N₂, 4225 Pa plenum, 0.125 Pa chamber, 120 × 60 mm DSMC domain;
   - solvers: Fluent laminar NS coupled one-way to dsmcFoam+ through a **plane 0.45 mm downstream
     of the throat**, chosen where Kn ≤ 0.01 over more than half the radius;
@@ -874,23 +977,25 @@ D₂'s γ = 1.4 assumes active rotation; below ~50 K rotation freezes and γ ris
 
 ## Open items
 
-- **Second-order SU2 for the argon case:** converged by mass flow (2026-12-10); residual held by
-  the inlet corner, frozen-limiter test running.
+- **Second-order SU2 for the argon case:** converged; limiter frozen at 1000 clears the inlet
+  corner and lets the CFL rise (2026-12-10/14). Mass grows 7% from the exit to ~30 mm
+  (axisymmetric source-term discretization, 2026-12-14): check it falls with mesh refinement.
 - **Arc near the lip:** DSMC just outside the arc is thinner than SU2 (n 0.3–0.7) and returns
   less gas, so the net inflow is 2% high. Cells there are ~60× the mean free path. In the
   ASDEX 3M-step run (2026-12-11, ppc 80) the cells by the lip match SU2 to 0.88–1.17, but the
   D2 mass flow through spheres downstream is 3.5% above the SU2 inlet flow.
 - **Particle weights under grid adaptation** (`global weight cell radius/only`; see SPARTA notes).
 - **Axis row of the SPARTA plane inflow 14% high**, unexplained.
-- **DSMC pressure 10–30% below SU2** in the N₂ nozzle's diverging section (x = −34 to −18 mm),
-  not investigated.
+- **DSMC below SU2 in the N₂ nozzle's diverging section:** confirmed by the plane-coupled run
+  (2026-12-14): rarefaction; SU2 slows to subsonic on the axis, DSMC stays near sonic.
 - **Jets partly rarefied at the exit:** the N₂ nozzle's outer boundary layer is already
   transitional at the exit plane. Coupling from inside the nozzle is now possible (arc to the wall,
   2026-12-08), but there the crossing is subsonic (next item).
 - **Subsonic arc crossing makes too much mass** (N₂ nozzle: +47%, 2026-12-08). One-way coupling
   needs supersonic gas across the interface. The N₂ case now couples through a plane just past
-  the throat (2026-12-08); the arc stays for cases whose contour crosses supersonically. To check
-  after the rerun: mass flow out of the nozzle against SU2's, and the comparison with Bi et al.
+  the throat (2026-12-08); the arc stays for cases whose contour crosses supersonically. Rerun
+  done (2026-12-14): mass flow +2% (was +47%), chamber 0.12 Pa; Pitot comparison with Bi et al.
+  still to redo.
 - **Sparse far-plume cells:** base cells downstream hold 3–6 particles at `ppc_target = 20`,
   and the axis row is noisy (clones). Use `ppc_target` ≈ 80 or longer averaging.
 - **SU2 domain only where NS is valid** (proposed 2026-12-01).

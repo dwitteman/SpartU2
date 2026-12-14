@@ -36,12 +36,27 @@ python3 Analysis/plots.py $RUN
 pvpython Analysis/under_over_lay.py $RUN --field n
 ```
 
+Synthetic Pitot readings, to compare with Bi et al. 2023 Fig. 14 (after step 1):
+
+```bash
+python3 Analysis/pitot.py $RUN [--ref points_read_off_fig14.csv] [--subsonic fm|ideal]
+```
+
+`massflow.py` needs only the SU2 solution, so it also runs before SPARTA is set up:
+
+```bash
+# SU2 mass conservation: flow through x = const sections vs the inlet -> massflow_su2.csv
+python3 Analysis/massflow.py $RUN [--part su2_coarse4] [--x -10 0.5 2 10 30]
+```
+
 | Script | Runs under | What it does |
 |---|---|---|
 | `composite.py` | python3 | Samples SU2 (inside the arc and in the capillary) and the SPARTA mean (everywhere else) onto one stretched rectilinear grid, finest at the exit. `composite.vtr` opens in ParaView with no filters. |
 | `divergence.py` | python3 | Mass flux of the jet gas through spheres of radius R about the exit centre (half-angles for 50/90/95% of the flow, HWHM, peaking factor), radial-profile widths at axial stations, and a far-field spreading angle. Each is given for the composite and for SU2 alone. |
 | `plots.py` | python3 | Figures from `divergence.py`'s CSVs. Solid lines are the composite, dashed lines SU2 alone. |
 | `under_over_lay.py` | pvpython | Builds a ParaView state with two views (whole chamber, near field) and opens it in the GUI. |
+| `massflow.py` | python3 | SU2 only. Mass flow through x = const sections (plus the outlet upstream of each), against the inlet. SU2's axisymmetric source-term formulation doesn't conserve ∫ρu·2πr dr exactly, so this measures discretization error: compare meshes, don't iterate longer. |
+| `pitot.py` | python3 | What a 3 mm Pitot probe would read, from the composite: Bi et al.'s Eqs. 4–9 (Rayleigh–Pitot with their low-Re correction when supersonic); subsonic, the free-molecular orifice-probe limit where Kn_p ≥ 1 instead of Sreekanth's Cp (not available). The corrections differ across M = 1, so the curves step there. Optional reference points (`line,coord_mm,p_pa,source`). |
 | `common.py` | both | Shared code: run paths, gases, SPARTA columns, the DSMC region, coupling interface and walls. |
 
 ## Options worth knowing
