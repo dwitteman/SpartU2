@@ -103,11 +103,11 @@ order given, and the script stops at the first one that fails.
 | `MESH` | `su2_init` | `keep`: use the mesh already in `su2_coarse<N>/` and skip meshing | mesh with gmsh |
 | `SU2_ITER` | `su2`, `su2_restart`, `su2_refine` | SU2 iterations (`ITER`) | the value in `su2.cfg` |
 | `BACK_PRES` | `su2`, `su2_restart` | outlet back pressure [Pa] | the value in `su2.cfg` |
-| `CFL_MAX` | `su2`, `su2_restart`, `su2_refine` | adaptive CFL cap | the value in `su2.cfg` (5000 from setup) |
+| `CFL_MAX` | `su2`, `su2_restart`, `su2_refine` | adaptive CFL cap | the value in `su2.cfg` (1000 from setup) |
 | `MUSCL` | `su2*` | `YES` = second order, `NO` = first order | the value in `su2.cfg` (`YES` from setup) |
 | `SCHEME` | `su2*`, `su2_init` | convective scheme (`ROE`, `HLLC`, `SLAU2`, …) | the value in `su2.cfg` |
 | `LIMITER` | `su2*` | slope limiter (`VENKATAKRISHNAN`, `BARTH_JESPERSEN`, …) | the value in `su2.cfg` |
-| `LIMITER_ITER` | `su2*` | freeze the limiter after N iterations | the value in `su2.cfg` |
+| `LIMITER_ITER` | `su2*` | freeze the limiter after N iterations of the run | the value in `su2.cfg` (1000 from setup) |
 | `TARGET` | `sparta_restart` | last step, counted from step 0 | newest restart + `[sparta] run_steps` |
 | `RUNS` | all | runs folder | `runs` |
 | `PY` | all | Python | `python3` |
@@ -145,8 +145,8 @@ STAGES=su2_init bash run_case.sh
 # 2. Full mesh, interpolated from the coarse solution, still first order
 FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000 STAGES="su2_setup su2_refine" bash run_case.sh
 
-# 3. Second order, continued from step 2
-MUSCL=YES CFL_MAX=20 SU2_ITER=40000 STAGES=su2_restart bash run_case.sh
+# 3. Second order, continued from step 2 (limiter frozen, so the CFL can rise to its cap)
+MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000 STAGES=su2_restart bash run_case.sh
 ```
 
 `FROM=4` matches the default `[su2] init_coarsen = 4`. `su2_init` prints the exact `su2_refine`
@@ -169,12 +169,12 @@ Follow a run in progress (when it isn't running in a terminal):
 tail -f runs/<name>/su2/su2.log
 ```
 
-Check convergence. Look for a flat inlet mass flow, a CFL that isn't stuck at 0.5, and zero
-non-physical points:
+Check convergence. Look for a flat inlet mass flow, a CFL that isn't stuck at 0.5, the linear
+solver below its 50 iterations, and zero non-physical points:
 
 ```bash
-grep -v "OSC UCX" runs/<name>/su2/su2.log | grep -E '^\| +[0-9]+\|' | tail -5 | \
-  awk -F'|' '{print $2, "CFL", $7, "inlet", $9, "outlet", $10, "nonphysical", $11}'
+L=runs/<name>/su2/su2.log
+grep -m1 Inner_Iter $L; grep -E '^\| +[0-9]+\|' $L | tail -5      # header row, then the last 5 lines
 ```
 
 ### 3.2 Handoff and SPARTA setup
@@ -538,7 +538,7 @@ bash hpc.sh submit $CASE su2_refine FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000
 **`su2_restart`: continue a solution.**
 
 ```bash
-bash hpc.sh submit $CASE su2_restart MUSCL=YES CFL_MAX=20 SU2_ITER=40000        # second order on su2/
+bash hpc.sh submit $CASE su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000   # second order on su2/
 bash hpc.sh submit $CASE su2_restart COARSEN=4 BACK_PRES=0.1 CFL_MAX=50 SU2_ITER=40000   # a ramp step on su2_coarse4/
 ```
 
@@ -564,7 +564,7 @@ bash hpc.sh submit $CASE "su2_init su2_setup su2_refine" FROM=4 MUSCL=NO CFL_MAX
 ```
 
 You can't check the ramp before the refine starts this way. The second-order run needs other
-settings (`MUSCL=YES`, a lower `CFL_MAX`), so submit it as a second job.
+settings (`MUSCL=YES`, `LIMITER_ITER=1000`, `CFL_MAX=1000`), so submit it as a second job.
 
 **Resources.**
 
@@ -586,7 +586,7 @@ submit:
 bash hpc.sh submit $CASE su2_init                                                    # -> job A
 bash hpc.sh submit $CASE "su2_setup su2_refine" FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000 \
     -- -W depend=afterok:<A>                                                         # -> job B
-bash hpc.sh submit $CASE su2_restart MUSCL=YES CFL_MAX=20 SU2_ITER=40000 \
+bash hpc.sh submit $CASE su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000 \
     -- -W depend=afterok:<B>
 ```
 

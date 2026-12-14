@@ -9,7 +9,7 @@ the SPARTA setup read `runs/<name>/su2/flow.vtu`. Run everything from the repo r
 export CASE=my_case.toml
 STAGES=su2_init bash run_case.sh                                                            # 1
 FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000 STAGES="su2_setup su2_refine" bash run_case.sh   # 2
-MUSCL=YES CFL_MAX=20 SU2_ITER=40000 STAGES=su2_restart bash run_case.sh                     # 3
+MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000 STAGES=su2_restart bash run_case.sh # 3
 ```
 
 1. **`su2_init`:** builds the 4× coarse mesh in `su2_coarse4/`, then runs first order from rest
@@ -17,7 +17,10 @@ MUSCL=YES CFL_MAX=20 SU2_ITER=40000 STAGES=su2_restart bash run_case.sh         
    `python su2/setup.py CASE --init-plan` prints the steps.
 2. **Full mesh,** first order, from the coarse solution (`su2_refine` interpolates it).
 3. **Second order** (MUSCL) from the first-order solution. First order is only a start: in a long
-   capillary its mass flow is ~14% low.
+   capillary its mass flow is ~14% low. Freeze the limiter (`LIMITER_ITER=1000`, the default for
+   new set-ups): unfrozen, its switching holds the CFL at the 0.5 floor and a run takes
+   ~400,000 iterations; frozen, the CFL rises to its cap and the ASDEX capillary settled in
+   ~10,000 at `CFL_MAX=1000` (docs/development_history.md, 2026-12-10 and 12-14).
 
 Each SU2 stage copies the previous `flow.vtu`, `history.csv`, `su2.log`, `restart_flow.dat` and
 `su2.cfg` to `archive/<n>/` first. To go back, copy a `restart_flow.dat` from there and run
@@ -26,7 +29,7 @@ Each SU2 stage copies the previous `flow.vtu`, `history.csv`, `su2.log`, `restar
 | Situation | What to do |
 |---|---|
 | a step diverges | copy the previous step's `restart_flow.dat` back from `archive/<n>/`; rerun with a lower `CFL_MAX` or a smaller pressure step |
-| second order stalls (CFL stuck at 0.5) | restart from the first-order solution with `SCHEME=HLLC`, or `LIMITER=BARTH_JESPERSEN LIMITER_ITER=3000` |
+| second order stalls (CFL stuck at 0.5) | check `LIMITER_ITER` in `su2.cfg` (999999 = never frozen, the old default): restart with `LIMITER_ITER=1000`; failing that, `LIMITER=BARTH_JESPERSEN` |
 | more iterations | `SU2_ITER=20000 STAGES=su2_restart bash run_case.sh` (SU2 counts from 0 again) |
 | change the back pressure | `BACK_PRES=<Pa>` with `su2`, `su2_restart` or `su2_refine` |
 | `flow.vtu` truncated (job killed while writing) | `SU2_ITER=1 STAGES=su2_restart bash run_case.sh` rewrites it |
@@ -43,21 +46,30 @@ interpolates within the old mesh's cells).
 ## Checking convergence
 
 ```bash
-grep -v "OSC UCX" runs/<name>/su2/su2.log | grep -E '^\| +[0-9]+\|' | tail -5 | \
-  awk -F'|' '{print $2, "CFL", $7, "inlet", $9, "outlet", $10, "nonphysical", $11}'
+L=runs/<name>/su2/su2.log
+grep -m1 Inner_Iter $L; grep -E '^\| +[0-9]+\|' $L | tail -5      # header row, then the last 5 lines
 ```
 
 Screen columns: iteration, time per iteration, mean time, `rms[Rho]`, `rms[RhoE]`, average CFL,
-mass flow total / inlet / outlet [kg/s] (in at the inlet is positive, out at the outlet
-negative), non-physical points. `history.csv` has the residuals, CFL (column 12) and the total
-mass flow (column 13).
+linear-solver iterations and residual (log10 of its reduction; set-ups from 2026-12-14 on), mass
+flow total / inlet / outlet [kg/s] (in at the inlet is positive, out at the outlet negative),
+non-physical points. `history.csv` has the residuals, CFL, linear solver and the total mass flow;
+read its columns by name (the header row), as they shift with the output settings.
 
 - **Inlet mass flow flat:** the main test.
-- **CFL at its cap.** Stuck at 0.5 for thousands of iterations means stalled, not converging.
+- **CFL at its cap.** Stuck at 0.5 for thousands of iterations means stalled, not converging
+  (usually the limiter: see `LIMITER_ITER`). Once the solution stops changing, the CFL may cycle
+  between 0.5 and the cap while the linear solver still converges: that is the end, not a stall.
+- **Linear solver keeping up:** `LINSOL_ITER` below `LINEAR_SOLVER_ITER` (50). Pinned at 50 at a
+  high CFL means lower `CFL_MAX`.
 - **Non-physical points 0.**
 - **`rms[Rho]` falling.** The run stops at −12, but in SI units that is only a backstop.
-- **Outlet = −inlet** only at low back pressure, once the chamber has drained: at high back
-  pressure the jet drives a recirculation through the outlet much larger than itself.
+- **Outlet ≠ −inlet, even converged.** SU2's axisymmetric terms are a source added to planar
+  fluxes, which doesn't conserve ∫ρu·2πr dr exactly: the numerical dissipation makes mass (ASDEX:
+  +7% second order, +35% first order; the 4 kPa nozzle +32%). It is discretization error, so it
+  falls with the mesh, not with more iterations. `python3 Analysis/massflow.py runs/<name>` shows
+  where along x it appears; check the coupling interface is upstream of it. At high back pressure
+  the outlet also carries a recirculation much larger than the jet.
 - **Physical:** no temperature above the plenum value away from the lip corner; the axis
   following free-jet behaviour downstream of the exit.
 - **Where it is stuck:** `flow.vtu` has each node's residual (`Residual_Density`, …).
@@ -67,7 +79,7 @@ mass flow (column 13).
 | File | Contents |
 |---|---|
 | `flow.vtu` | solution for ParaView: conserved and primitive variables, residuals |
-| `restart_flow.dat` | restart, written every 500 iterations |
+| `restart_flow.dat` | restart, written every 2000 iterations (`OUTPUT_WRT_FREQ`; `flow.vtu` too) |
 | `history.csv` | residuals, CFL and total mass flow per iteration |
 | `su2.log` | SU2 screen output |
 | `surface_flow.csv` | values on the `wall` and `faceplate` markers |
@@ -113,7 +125,7 @@ of 0; use the real chamber pressure.
 [su2]
 wall_temp_K = 300.15           # walls, and the initial temperature
 faceplate = "wall"             # "wall" or "sym"; optional
-iterations = 500000            # ITER (each run: SU2_ITER=)
+iterations = 30000             # ITER (each run: SU2_ITER=)
 
 # mesh
 first_cell_um = 1.0            # first cell at the walls, the exit plane and the lip
@@ -135,7 +147,7 @@ lip_relax_cell_um = [1.0, 5.0, 5.0]      #   radial cell at the lip line at each
 solver = "navier_stokes"       # or "euler" (slip walls), "sst" (k-omega), "sa"
 scheme = "ROE"                 # CONV_NUM_METHOD_FLOW: ROE, HLLC, SLAU2, AUSMPLUSUP2, ... or JST
 limiter = "VENKATAKRISHNAN"    # or BARTH_JESPERSEN, VAN_ALBADA_EDGE, VENKATAKRISHNAN_WANG, ...
-limiter_freeze_iter = 999999   # LIMITER_ITER: freeze the limiter after this many iterations (never)
+limiter_freeze_iter = 1000     # LIMITER_ITER: freeze the limiter after this many iterations of each run
 
 # su2_init ramp (all optional)
 init_coarsen = 4

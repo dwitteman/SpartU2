@@ -80,7 +80,10 @@ def numerics(case: dict) -> dict:
     limiter = str(get(case, "su2", "limiter", "VENKATAKRISHNAN")).upper()
     if limiter not in LIMITERS:
         die(f"su2.limiter = {limiter!r}: use one of {', '.join(LIMITERS)}")
-    freeze = int(get(case, "su2", "limiter_freeze_iter", 999999))  # SU2's default: never
+    # 1000: the limiter switching on and off held second-order runs at the 0.5 CFL floor; frozen,
+    # the CFL rises to its cap (docs/development_history.md, 2026-12-10 and 12-14). SU2's own
+    # default is 999999 (never). The freeze counts from the start of each run, restarts included.
+    freeze = int(get(case, "su2", "limiter_freeze_iter", 1000))
     if freeze < 0:
         die("su2.limiter_freeze_iter must be >= 0")
     solver, turb = SOLVERS[sol]
@@ -177,7 +180,7 @@ LIMITER_ITER= {num['freeze']}
 TIME_DISCRE_FLOW= EULER_IMPLICIT
 CFL_NUMBER= 1.0
 CFL_ADAPT= YES
-CFL_ADAPT_PARAM= ( 0.5, 1.2, 0.5, 5000.0 )
+CFL_ADAPT_PARAM= ( 0.5, 1.2, 0.5, 1000.0 )
 LINEAR_SOLVER= FGMRES
 LINEAR_SOLVER_PREC= ILU
 LINEAR_SOLVER_ERROR= 1E-4
@@ -200,9 +203,9 @@ VOLUME_FILENAME= flow
 SURFACE_FILENAME= surface_flow
 CONV_FILENAME= history
 VOLUME_OUTPUT= ( COORDINATES, SOLUTION, PRIMITIVE, RESIDUAL )
-SCREEN_OUTPUT= ( INNER_ITER, WALL_TIME, RMS_DENSITY, RMS_ENERGY, AVG_CFL, SURFACE_MASSFLOW, NONPHYSICAL_POINTS )
-HISTORY_OUTPUT= ( ITER, RMS_RES, CFL_NUMBER, FLOW_COEFF )
-OUTPUT_WRT_FREQ= 500
+SCREEN_OUTPUT= ( INNER_ITER, WALL_TIME, RMS_DENSITY, RMS_ENERGY, AVG_CFL, LINSOL_ITER, LINSOL_RESIDUAL, SURFACE_MASSFLOW, NONPHYSICAL_POINTS )
+HISTORY_OUTPUT= ( ITER, RMS_RES, CFL_NUMBER, LINSOL, FLOW_COEFF )
+OUTPUT_WRT_FREQ= 2000
 SCREEN_WRT_FREQ_INNER= 50
 """
 

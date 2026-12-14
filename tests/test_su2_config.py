@@ -118,9 +118,11 @@ def test_solver_scheme_and_limiter_settings():
         c["su2"].update(su2)
         return dict(re.findall(r"^([A-Z_0-9]+)= (.+)$", su2_config(c, "x.toml"), re.M))
 
-    d = cfg()  # defaults: laminar NS, Roe, Venkatakrishnan never frozen
+    d = cfg()  # defaults: laminar NS, Roe, Venkatakrishnan frozen after 1000 iterations, CFL cap 1000
     assert (d["SOLVER"], d["KIND_TURB_MODEL"], d["CONV_NUM_METHOD_FLOW"]) == ("NAVIER_STOKES", "NONE", "ROE")
-    assert d["SLOPE_LIMITER_FLOW"] == "VENKATAKRISHNAN" and d["LIMITER_ITER"] == "999999"
+    assert d["SLOPE_LIMITER_FLOW"] == "VENKATAKRISHNAN" and d["LIMITER_ITER"] == "1000"
+    assert d["CFL_ADAPT_PARAM"].split(",")[3].strip(" )") == "1000.0"
+    assert "LINSOL_ITER" in d["SCREEN_OUTPUT"] and "LINSOL" in d["HISTORY_OUTPUT"]
     assert "MARKER_ISOTHERMAL" in d and "MARKER_EULER" not in d and "CONV_NUM_METHOD_TURB" not in d
     assert "RESIDUAL" in d["VOLUME_OUTPUT"] and d["SCREEN_OUTPUT"].endswith("NONPHYSICAL_POINTS )")
     e = cfg(solver="Euler")

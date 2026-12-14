@@ -78,6 +78,19 @@ ParaView views, figures) and this file's 2026-12-11 entry.
 
 ## Log
 
+### 2026-12-14: new SU2 defaults from the convergence tests
+
+- `su2/setup.py`: `limiter_freeze_iter` default 999999 → **1000**; CFL cap 5000 → **1000**;
+  `LINSOL_ITER`/`LINSOL_RESIDUAL` on screen and `LINSOL` in history; `OUTPUT_WRT_FREQ` 500 → 2000.
+  Test updated (`tests/test_su2_config.py`); 171 pass.
+- Case files (ASDEX ×2, both N₂ nozzles, dual_cap): `iterations` 500000 → 30000,
+  `limiter_freeze_iter = 1000` set explicitly. `dual_cap.toml` was already unparseable
+  (`noz_file =` with no value), unchanged otherwise.
+- Docs: second-order restart is now `MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000`
+  everywhere; convergence one-liner prints the header row (the screen columns moved);
+  mass-balance and subsonic-crossing notes in `su2/README.md` and `handoff/README.md`.
+- Existing `su2.cfg` files keep their old settings until those values are passed again.
+
 ### 2026-12-14: N₂ nozzle 4225 Pa, plane-coupled SPARTA run reviewed; Analysis/massflow.py
 
 Case: `examples/cd_n2_4kpa_0p125pa.toml`, the plane-coupled run set up on 12-08 (plane at

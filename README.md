@@ -41,7 +41,7 @@ export CASE=examples/ASDEX_Cap_D2_Ar.toml
 # SU2
 STAGES=su2_init bash run_case.sh                                   # coarse, first order, back pressure ramped down
 FROM=4 MUSCL=NO CFL_MAX=100 SU2_ITER=30000 STAGES="su2_setup su2_refine" bash run_case.sh   # full mesh
-MUSCL=YES CFL_MAX=20 SU2_ITER=40000 STAGES=su2_restart bash run_case.sh                     # second order
+MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000 STAGES=su2_restart bash run_case.sh   # second order
 
 # handoff and DSMC
 STAGES="handoff sparta_setup" bash run_case.sh                     # then read handoff/report.txt and sparta/setup.log
@@ -78,7 +78,7 @@ bash hpc.sh log $CASE sparta                    # the end of the solver log ther
 bash hpc.sh pull $CASE sparta                   # results back (not the restart files or images)
 ```
 
-SU2 the same way: `push $CASE su2`, then e.g. `submit $CASE su2_restart MUSCL=YES SU2_ITER=40000`,
+SU2 the same way: `push $CASE su2`, then e.g. `submit $CASE su2_restart MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000`,
 `pull $CASE su2`, check convergence and run the handoff here. `submit` sends the case file with the
 job, so the cluster uses your current settings; the cluster's repo must still be at the same commit
 for `run_case.sh` itself (`check` compares). Defaults for `qsub` (cores, memory, walltime, e-mail)

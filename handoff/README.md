@@ -94,6 +94,16 @@ where the gas is still subsonic and one-way coupling doesn't hold. In the N₂ C
 `couple_margin_D = 0.05` keeps the plane just inside the limit and supersonic. Margin 0 puts the
 plane on the first station over the limit, and two checks flag.
 
+**Take the subsonic flag seriously.** In that nozzle, an arc crossed subsonically gave SPARTA 47%
+more mass than SU2 and a chamber at 0.18 Pa instead of 0.125. The supersonic plane gave +2% and
+0.12 Pa (docs/development_history.md, 2026-12-08 and 12-14). Check every new case, the 1 bar
+nozzle included, before running SPARTA.
+
+**SU2 makes mass downstream.** SU2's axisymmetric source terms don't conserve ∫ρu·2πr dr exactly,
+so its mass flow grows where the jet expands: +3–4% by the ASDEX arc, +32% to the 4 kPa
+nozzle's outlet. The "within 5% of the inlet" check above catches an interface placed too far
+out; `python3 Analysis/massflow.py runs/<name>` shows the growth along x.
+
 ## A new breakdown module
 
 Copy `breakdown_gll.py` or `breakdown_2d.py`, change the calculation, and select it with

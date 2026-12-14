@@ -55,11 +55,11 @@ n_axial_back = 60             # cells along the outer wall, exit back to the bac
 # 5 um leaves a size jump across the lip line, since the cells below it are at most 5 um.
 lip_relax_x = [0.02, 0.1, 0.25, 0.5, 1.0]           # stations, fractions of the chamber length
 lip_relax_cell_um = [1.0, 5.0, 5.0, 15.0, 25.0]      # radial cell at the lip line at each station
-iterations = 500000
+iterations = 30000           # ITER per run (SU2_ITER= overrides); second order at CFL 1000 with the limiter frozen settles in ~10-15k (2026-12-14)
 solver = "navier_stokes"      # laminar NS (Re ~ 1000 in the capillary); or "euler", "sst" (k-omega), "sa"
 scheme = "ROE"                # convective scheme; HLLC passed Roe's second-order stall but left shocklets
 limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md, Solver)
-# limiter_freeze_iter = 4000  # freeze the limiter after this many iterations of a run
+limiter_freeze_iter = 1000      # freeze the limiter after this many iterations of each run; unfrozen, the CFL sits at its 0.5 floor (2026-12-10)
 
 # su2_init ramp: from rest at the first pressure, then a restart at each lower one, ending at
 # [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)

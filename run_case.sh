@@ -35,7 +35,7 @@
 #   BACK_PRES outlet back pressure [Pa] for su2 / su2_restart (default: keep the value in su2.cfg),
 #             e.g. step it down over several su2_restart runs to converge a low back pressure
 #   CFL_MAX   largest adaptive CFL for su2 / su2_restart / su2_refine (default: keep su2.cfg's,
-#             5000 from setup); lower it (e.g. 20) when a back-pressure step makes SU2 diverge
+#             1000 from setup); lower it (e.g. 20) when a back-pressure step makes SU2 diverge
 #   MUSCL     YES / NO: second / first order for the su2 stages (default: keep su2.cfg's, YES from setup)
 #   SCHEME    convective scheme, e.g. ROE, HLLC, SLAU2 (default: keep su2.cfg's, [su2] scheme from setup)
 #   LIMITER   slope limiter, e.g. VENKATAKRISHNAN, BARTH_JESPERSEN (default: keep su2.cfg's)
