@@ -184,7 +184,7 @@ def main():
         bar.ScalarBarLength = 0.75
         bar.HorizontalTitle = 1
         bar.AutomaticLabelFormat = 0
-        bar.LabelFormat = bar.RangeLabelFormat = "%.0e" if log else "%-#.4g"
+        bar.LabelFormat = bar.RangeLabelFormat = "{:.0e}" if log else "{:#.4g}"
         if log:   # one label per decade (ParaView's own log ticks label every 1-2-5 step)
             bar.UseCustomLabels = 1
             bar.CustomLabels = [10.0 ** k for k in range(math.ceil(math.log10(lo)), math.floor(math.log10(hi)) + 1)]
@@ -199,7 +199,7 @@ def main():
             td.Color = [0.95, 0.95, 0.95]
         views[which] = v
     # colour range last: ColorBy rescales the transfer function to the data
-    lut.ApplyPreset("Inferno (matplotlib)" if log else "Viridis (matplotlib)", True)
+    lut.ApplyPreset("Inferno" if log else "Viridis", True)
     lut.NanColor = [0.45, 0.45, 0.45]
     lut.RescaleTransferFunction(lo, hi)
     if log:   # spread the preset's colours evenly over the decades, not linearly

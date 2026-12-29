@@ -21,7 +21,7 @@ names, and `composite.vtr` stores them as field data (`jet_species`, `bg_species
 RUN=runs/ASDEX_cap_D2_Ar
 
 # 0. (if needed) SPARTA mean over the averaged dumps, from the first averaged step on
-MEAN_FROM=1080000 bash sparta/to_paraview.sh $RUN
+MEAN_FROM=1080000 bash sparta/to_paraview.sh $RUN/sparta
 
 # 1. composite field: DSMC where SPARTA has gas, SU2 elsewhere -> composite.vtr
 python3 Analysis/composite.py $RUN
@@ -34,6 +34,12 @@ python3 Analysis/plots.py $RUN
 
 # 4. ParaView: SU2 above the axis, DSMC below (opens the GUI)
 pvpython Analysis/under_over_lay.py $RUN --field n
+
+# 5. Spit out all the overlayed plots
+for f in n T Mach p ux; do
+    pvpython Analysis/under_over_lay.py $RUN --field $f --png --no-gui
+done
+
 ```
 
 Synthetic Pitot readings, to compare with Bi et al. 2023 Fig. 14 (after step 1):
