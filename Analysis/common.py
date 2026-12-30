@@ -45,6 +45,35 @@ class Species:
         return (5 + self.rotdof) / (3 + self.rotdof)
 
 
+def run_from_case():
+    """The run directory of the case file in $CASE: $RUNS/<[case] name> (RUNS defaults to runs),
+    as in run_case.sh."""
+    case = os.environ.get("CASE")
+    if not case:
+        sys.exit("ERROR: no run directory: export CASE=<case file>, or give runs/<name>")
+    if not os.path.isfile(case):
+        sys.exit(f"ERROR: case file CASE={case} not found (relative paths start from the current directory)")
+    with open(case, "rb") as f:
+        name = tomllib.load(f).get("case", {}).get("name")
+    if not name:
+        sys.exit(f"ERROR: no [case] name in {case}")
+    path = os.path.join(os.environ.get("RUNS") or "runs", name)
+    if not os.path.isdir(path):
+        sys.exit(f"ERROR: no run directory {path} (from CASE={case})")
+    print(f"run: {path} (from CASE={case})", flush=True)
+    return path
+
+
+def add_run_argument(ap):
+    """The optional run directory argument; pass its value (None if left out) to run_dir()."""
+    ap.add_argument("run", nargs="?", help="run directory, runs/<name> (default: the run of the case file in $CASE)")
+
+
+def run_dir(path):
+    """`path` if given, else the run directory from $CASE."""
+    return path or run_from_case()
+
+
 class Run:
     """One run directory, runs/<name>, and what the analysis needs from it."""
 

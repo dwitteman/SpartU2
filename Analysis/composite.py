@@ -4,7 +4,7 @@ it has a solution (inside a coupling arc, upstream of a coupling plane, in the c
 on one stretched rectilinear (x, r) grid over the SPARTA box. Any gas and nozzle: the
 geometry, gases and coupling come from the run (see common.py).
 
-  python3 Analysis/composite.py runs/<name> [--h0 UM] [--hmax UM] [--growth G]
+  python3 Analysis/composite.py [runs/<name>] [--h0 UM] [--hmax UM] [--growth G]
 
 Writes runs/<name>/analysis/composite.vtr: opens in ParaView with no filters (point data).
 Arrays (jet = the gas SU2 models, the first species in sparta/in.sparta; see common.py):
@@ -30,7 +30,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import KB, Run, inside  # noqa: E402
+from common import KB, Run, add_run_argument, inside, run_dir  # noqa: E402
 
 import vtk  # noqa: E402
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy  # noqa: E402
@@ -134,12 +134,12 @@ def raster(vtu, x, r, names):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run", help="run directory, e.g. runs/ASDEX_cap_D2_Ar")
+    add_run_argument(ap)
     ap.add_argument("--h0", type=float, help="finest spacing [um] (default: narrowest flow radius / 40)")
     ap.add_argument("--hmax", type=float, help="largest spacing [um] (default: the box's larger side / 650)")
     ap.add_argument("--growth", type=float, default=1.02, help="spacing growth per cell (default 1.02)")
     a = ap.parse_args()
-    run = Run(a.run)
+    run = Run(run_dir(a.run))
     jet = run.jet
     m = jet.mass
     xlo, xhi, _, rhi = run.box

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mass conservation along an SU2 solution: mass flow through x = const sections.
 
-  python3 Analysis/massflow.py runs/<name> [--part su2] [--x -60 -10 0.5 2 10 30]
+  python3 Analysis/massflow.py [runs/<name>] [--part su2] [--x -60 -10 0.5 2 10 30]
 
 For each station x_s the control volume runs from the inlet to the plane x = x_s. What leaves
 it is the flux through that plane, int rho u 2 pi r dr over all the gas at x_s (the nozzle or
@@ -30,6 +30,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import add_run_argument, run_dir  # noqa: E402
 from lib.su2_field import Su2Field  # noqa: E402
 
 
@@ -116,10 +118,11 @@ def default_stations(xmin, xmax):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("run", help="run directory, runs/<name>")
+    add_run_argument(ap)
     ap.add_argument("--part", default="su2", help="SU2 folder in the run (su2, su2_coarse4, ...)")
     ap.add_argument("--x", nargs="+", type=float, help="stations, mm (default: through the nozzle and plume)")
     a = ap.parse_args()
+    a.run = run_dir(a.run)
 
     d = os.path.join(a.run, a.part)
     for f in ("flow.vtu", "mesh.su2", "su2.cfg"):

@@ -1,9 +1,12 @@
 """Side-view (line-of-sight) D2 plume width from a SpartU2 run, for comparison with the
 28.4 +/- 0.6 deg cone measured by Rodriguez-Gonzalez et al., Rev. Sci. Instrum. 96, 013506 (2025).
 
-Usage: python plume_divergence.py [RUN_FOLDER] [FIRST_STEP] [LAST_STEP]
-RUN_FOLDER defaults to three levels above this script (<run>/Claude outputs/<date>_<topic>/scripts/);
+Usage: python3 Analysis/plume_divergence.py [RUN_FOLDER] [FIRST_STEP] [LAST_STEP]
+RUN_FOLDER defaults to the run of the case file in $CASE (steps can be given without it);
 it must hold sparta/flow.*.dump, sparta/grid_final.*.dump, sparta/arc.csv and su2/flow.vtu.
+For arc-coupled runs of D2 into a separate chamber gas (the experiment's setup).
+
+Writes to runs/<name>/analysis/: plume_divergence_vs_gonzalez.png and plume_fwhm.csv.
 
 Steps:
 1. Pool the D2 density (plain mean of the dumps in the step range).
@@ -27,21 +30,34 @@ from scipy.interpolate import LinearNDInterpolator
 from scipy.optimize import curve_fit
 
 HERE = Path(__file__).resolve().parent
-RUN = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parents[2]
-S0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-S1 = int(sys.argv[3]) if len(sys.argv) > 3 else 10**12
+sys.path.insert(0, str(HERE))
+from common import Run, run_dir  # noqa: E402
+
+args = sys.argv[1:]
+RUN = Path(run_dir(args.pop(0) if args and not args[0].isdigit() else None))
+S0 = int(args[0]) if len(args) > 0 else 0
+S1 = int(args[1]) if len(args) > 1 else 10**12
 SP = RUN / "sparta"
-OUT = HERE.parent / "figures"
-OUT.mkdir(parents=True, exist_ok=True)
+run = Run(RUN)
+OUT = Path(run.out)
+if run.jet.id != "D2" or not run.multi:
+    sys.exit(f"ERROR: {RUN} is not D2 into a separate chamber gas, which this comparison is for")
+if not (SP / "arc.csv").is_file():
+    sys.exit(f"ERROR: no {SP}/arc.csv: this script needs an arc-coupled run")
 M_D2 = 1.380649e-23 / 2064.06
 THETA_MEAS, THETA_ERR = 28.4, 0.6
 
 # ---- 1. pooled D2 density on the final grid ----
-gfile = sorted(glob.glob(str(SP / "grid_final.*.dump")), key=lambda f: int(f.split(".")[-2]))[-1]
+gfiles = sorted(glob.glob(str(SP / "grid_final.*.dump")), key=lambda f: int(f.split(".")[-2]))
+if not gfiles:
+    sys.exit(f"ERROR: no grid_final.<step>.dump in {SP}")
+gfile = gfiles[-1]
 g = pd.read_csv(gfile, sep=r"\s+", skiprows=9, header=None,
                 names=["id", "xlo", "ylo", "xhi", "yhi", "vol"], index_col=False).set_index("id").sort_index()
 files = [f for f in sorted(glob.glob(str(SP / "flow.*.dump")), key=lambda f: int(f.split(".")[-2]))
          if S0 <= int(f.split(".")[-2]) <= S1]
+if not files:
+    sys.exit(f"ERROR: no flow.<step>.dump in {SP} for steps {S0} to {S1}")
 acc = None
 for f in files:
     a = pd.read_csv(f, sep=r"\s+", skiprows=9, header=None, usecols=[0, 11], names=["id", "nD"],
@@ -190,12 +206,14 @@ ax.set_xlim(0, 20)
 ax.set_ylim(0, 40)
 ax.set_xlabel("x from capillary exit (mm)")
 ax.set_ylabel("FWHM of side-view profile (mm)")
-ax.set_title("Simulated plume is wider than measured")
+side = ("wider than" if theta_sim > THETA_MEAS + THETA_ERR else
+        "narrower than" if theta_sim < THETA_MEAS - THETA_ERR else "as wide as")
+ax.set_title(f"Simulated plume is {side} measured")
 for a_, letter in zip(axs, "ab"):
     a_.text(-0.16 if letter == "a" else -0.2, 1.02, letter, transform=a_.transAxes, fontweight="bold",
             fontsize=10)
 fig.savefig(OUT / "plume_divergence_vs_gonzalez.png")
 pd.DataFrame({"x_mm": xm, "fwhm_direct_mm": Fd * 1e3, "fwhm_gauss_mm": Fg * 1e3,
               "fwhm_free_jet_gamma1.4_mm": Fas["1.4"] * 1e3,
-              "fwhm_free_jet_gamma5_3_mm": Fas["5/3"] * 1e3}).to_csv(OUT.parent / "plume_fwhm.csv", index=False)
-print("saved", OUT / "plume_divergence_vs_gonzalez.png", "and", OUT.parent / "plume_fwhm.csv")
+              "fwhm_free_jet_gamma5_3_mm": Fas["5/3"] * 1e3}).to_csv(OUT / "plume_fwhm.csv", index=False)
+print("saved", OUT / "plume_divergence_vs_gonzalez.png", "and", OUT / "plume_fwhm.csv")

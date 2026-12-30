@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic Pitot-probe readings from the composite field (run composite.py first).
 
-  python3 Analysis/pitot.py runs/<name> [--dp-mm 3.0] [--t-wall 300] [--subsonic fm|ideal]
+  python3 Analysis/pitot.py [runs/<name>] [--dp-mm 3.0] [--t-wall 300] [--subsonic fm|ideal]
                             [--stations 0 20 40 60 80] [--ref bi2023_fig14.csv]
 
 Converts the simulated jet-gas state (p, T, u, Mach) at each point into the pressure a Pitot
@@ -55,7 +55,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import KB, Run, read_composite  # noqa: E402
+from common import KB, Run, add_run_argument, read_composite, run_dir  # noqa: E402
 from divergence import bilinear  # noqa: E402
 
 MU_REF, T_REF, OMEGA = 2.58e-5, 500.0, 0.75   # Bi et al. Eq. 8 (from Boyd et al. 1992)
@@ -108,7 +108,7 @@ def pitot(n, T, ux, ur, M, m, g, dp, T_w, subsonic, kn_fm=1.0):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("run")
+    add_run_argument(ap)
     ap.add_argument("--dp-mm", type=float, default=3.0, help="probe inner diameter, mm (Bi et al.: 3.0)")
     ap.add_argument("--t-wall", type=float, default=300.0, help="probe wall temperature, K (free-molecular formula)")
     ap.add_argument("--subsonic", choices=("fm", "ideal"), default="fm")
@@ -117,7 +117,7 @@ def main():
     ap.add_argument("--ref", help="CSV of points read off Bi et al. Fig. 14 (see the docstring)")
     a = ap.parse_args()
 
-    run = Run(a.run)
+    run = Run(run_dir(a.run))
     x, r, d = read_composite(run)
     m, g = run.jet.mass, run.jet.gamma
     if run.bg:

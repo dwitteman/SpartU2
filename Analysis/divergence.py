@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plume divergence from the composite mean field (run composite.py first).
 
-  python3 Analysis/divergence.py runs/<name> [--radii 5 10 20 40] [--stations 1 2 5 10 20 40 70]
+  python3 Analysis/divergence.py [runs/<name>] [--radii 5 10 20 40] [--stations 1 2 5 10 20 40 70]
 
 Two estimates, each for the composite (DSMC where SPARTA has gas, SU2 elsewhere) and for SU2 alone
 (the continuum plume over the whole chamber, for comparison):
@@ -34,7 +34,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import Run, read_composite  # noqa: E402
+from common import Run, add_run_argument, read_composite, run_dir  # noqa: E402
 
 
 def bilinear(x, r, f, xq, rq):
@@ -85,7 +85,7 @@ def axis_value(r, prof, rmax):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run", help="run directory, e.g. runs/ASDEX_cap_D2_Ar")
+    add_run_argument(ap)
     ap.add_argument("--radii", type=float, nargs="+", default=[5, 10, 20, 40], help="sphere radii [mm]")
     ap.add_argument("--stations", type=float, nargs="+", default=[1, 2, 5, 10, 20, 40, 70],
                     help="axial stations for radial profiles [mm]")
@@ -99,7 +99,7 @@ def main():
     ap.add_argument("--fit-from", type=float,
                     help="far-field width fit over stations x >= this [mm] (default: max(10, 3 exit radii))")
     a = ap.parse_args()
-    run = Run(a.run)
+    run = Run(run_dir(a.run))
     m = run.jet.mass
     x, r, d = read_composite(run)
     mdot_in = run.inlet_mdot()

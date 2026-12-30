@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Convert a SPARTA run's output to ParaView with SPARTA's own tools/paraview converters.
 #
-#   bash sparta/to_paraview.sh runs/<name>/sparta [DUMP ...]
+#   bash sparta/to_paraview.sh [runs/<name>/sparta] [DUMP ...]
+#
+# Without a directory it converts the run of the case file in $CASE: $RUNS/<name>/sparta.
 #
 # Writes into runs/<name>/sparta/paraview/ (replacing what is there):
 #   flow.pvd + flow/             open this one: every flow.<step>.dump on the final (adapted) grid,
@@ -34,6 +36,9 @@
 # with a zero-step serial SPARTA run (read_restart + write_grid).
 #
 # Environment (defaults in brackets):
+#   CASE           case file, when no run directory is given
+#   RUNS           runs directory, used with CASE [runs]
+#   PY             Python 3.11+, to read CASE [python3]
 #   PVPYTHON       ParaView's Python, which the converters need [pvpython]
 #   SPARTA_TOOLS   SPARTA's tools/paraview directory [found from the SPARTA binary]
 #   SPA_SERIAL     serial SPARTA, for the grid recovery [spa_serial next to $SPARTA, or on PATH]
@@ -41,10 +46,22 @@
 #   MEAN_FROM      first step in flow_mean [the first dump converted]
 set -euo pipefail
 
-[[ $# -ge 1 && -d $1 ]] || { sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+if [[ ${1:-} == -h || ${1:-} == --help || ( ! -d ${1:-} && -z ${CASE:-} ) ]]; then
+    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 1
+fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-RUN=$(cd "$1" && pwd)
-shift
+if [[ -d ${1:-} ]]; then
+    RUN=$(cd "$1" && pwd)
+    shift
+else
+    [[ -f $CASE ]] || { echo "ERROR: case file CASE=$CASE not found" >&2; exit 1; }
+    name=$("${PY:-python3}" -c 'import sys, tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["case"]["name"])' "$CASE")
+    RUN=${RUNS:-runs}/$name/sparta
+    [[ -d $RUN ]] || { echo "ERROR: no run directory $RUN (from CASE=$CASE)" >&2; exit 1; }
+    echo "run: $RUN (from CASE=$CASE)"
+    RUN=$(cd "$RUN" && pwd)
+fi
 DUMPS=("$@")
 
 ENV_FILE=${ENV_FILE:-hpc_env.sh}
@@ -65,6 +82,10 @@ if [[ ${#DUMPS[@]} -eq 0 ]]; then
     mapfile -t DUMPS < <(ls flow.*.dump 2>/dev/null | sort -t. -k2,2n)
 fi
 [[ ${#DUMPS[@]} -gt 0 ]] || { echo "ERROR: no flow.<step>.dump in $RUN" >&2; exit 1; }
+# before anything is replaced: a mistyped run directory also ends up here, as a dump name
+for f in "${DUMPS[@]}"; do
+    [[ -f $f ]] || { echo "ERROR: '$f' is neither a run directory nor a dump in $RUN" >&2; exit 1; }
+done
 [[ -f paraview_grid.txt ]] || { echo "ERROR: no paraview_grid.txt in $RUN: rerun sparta/setup.py" >&2; exit 1; }
 
 # ---- the grid the dumps are on ------------------------------------------------------------

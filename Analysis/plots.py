@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Figures from divergence.py's output (run composite.py and divergence.py first).
 
-  python3 Analysis/plots.py runs/<name> [--show]
+  python3 Analysis/plots.py [runs/<name>] [--show]
 
 Writes to runs/<name>/analysis/:
   centreline.png   n, T, u_x and Mach of the jet gas near the axis (mean over r <= 2% of x, at
@@ -26,7 +26,7 @@ from collections import defaultdict
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import Run  # noqa: E402
+from common import Run, add_run_argument, run_dir  # noqa: E402
 
 import matplotlib  # noqa: E402
 if "--show" not in sys.argv:
@@ -208,10 +208,10 @@ def widths(run):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run", help="run directory, e.g. runs/ASDEX_cap_D2_Ar")
+    add_run_argument(ap)
     ap.add_argument("--show", action="store_true", help="also open the figures on screen")
     a = ap.parse_args()
-    run = Run(a.run)
+    run = Run(run_dir(a.run))
     for need in ("centreline.csv", "divergence_sphere.csv", "divergence_radial.csv", "divergence.txt"):
         if not os.path.isfile(os.path.join(run.out, need)):
             sys.exit(f"ERROR: {run.out}/{need} not found: run Analysis/divergence.py first")

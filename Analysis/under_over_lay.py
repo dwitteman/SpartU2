@@ -1,6 +1,6 @@
 """Open ParaView with two solutions mirrored about the axis: one above (r > 0), one below.
 
-  pvpython Analysis/under_over_lay.py runs/<name> [--field n] [--top su2] [--bottom dsmc]
+  pvpython Analysis/under_over_lay.py [runs/<name>] [--field n] [--top su2] [--bottom dsmc]
                                       [--range LO HI] [--png] [--no-gui]
 
   --field   n (jet-gas number density, log scale), T, Mach, p (jet-gas partial pressure,
@@ -29,7 +29,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import KB, Run, write_outline_vtp  # noqa: E402
+from common import KB, Run, add_run_argument, run_dir, write_outline_vtp  # noqa: E402
 
 from paraview.simple import (AssignViewToLayout, Calculator, ColorBy, CreateLayout,  # noqa: E402
                              CreateView, GetColorTransferFunction, GetOpacityTransferFunction, GetScalarBar, SaveScreenshot,
@@ -95,7 +95,7 @@ def camera(view, cx, cy, half_height):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run")
+    add_run_argument(ap)
     ap.add_argument("--field", default="n", choices=sorted(TITLES))
     ap.add_argument("--top", default="su2", choices=sorted(LABELS))
     ap.add_argument("--bottom", default="dsmc", choices=sorted(LABELS))
@@ -106,7 +106,7 @@ def main():
     ap.add_argument("--png", action="store_true")
     ap.add_argument("--no-gui", action="store_true")
     a = ap.parse_args()
-    run = Run(a.run)
+    run = Run(run_dir(a.run))
     jet = run.jet.id
     field, name = a.field, f"view_{a.field}"
     log = field in LOG

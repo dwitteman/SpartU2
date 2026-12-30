@@ -250,7 +250,7 @@ There should be no `!!` lines. For options see [6. SPARTA tools](#6-sparta-tools
 ### 3.5 View
 
 ```bash
-bash sparta/to_paraview.sh runs/<name>/sparta
+bash sparta/to_paraview.sh                    # the run of $CASE
 paraview runs/<name>/sparta/paraview/flow.pvd
 ```
 
@@ -320,10 +320,13 @@ ffmpeg -framerate 10 -pattern_type glob -i 'image.*.png' -pix_fmt yuv420p hold.m
 ### SPARTA, with ParaView's converters (recommended)
 
 ```bash
-bash sparta/to_paraview.sh runs/<name>/sparta                        # every flow.<step>.dump
-bash sparta/to_paraview.sh runs/<name>/sparta flow.540000.dump       # only these dumps
-MEAN_FROM=620000 bash sparta/to_paraview.sh runs/<name>/sparta       # mean from step 620000 on
+bash sparta/to_paraview.sh                        # every flow.<step>.dump
+bash sparta/to_paraview.sh flow.540000.dump       # only these dumps
+MEAN_FROM=620000 bash sparta/to_paraview.sh       # mean from step 620000 on
 ```
+
+The run is that of the case file in `$CASE` (in `$RUNS`, default `runs`). To convert another one, give its
+directory first: `bash sparta/to_paraview.sh runs/<name>/sparta [DUMP ...]`.
 
 This writes to `runs/<name>/sparta/paraview/`. Open these files:
 
@@ -336,6 +339,7 @@ This writes to `runs/<name>/sparta/paraview/`. Open these files:
 
 | Variable | Meaning | Default |
 |---|---|---|
+| `CASE`, `RUNS` | case file and runs folder, when no run directory is given | —, `runs` |
 | `PVPYTHON` | ParaView's Python | `pvpython` |
 | `SPARTA_TOOLS` | SPARTA's `tools/paraview` directory | found from the SPARTA binary |
 | `SPA_SERIAL` | serial SPARTA, to recover the grid from a restart | `spa_serial` next to `$SPARTA`, or on `PATH` |
@@ -435,7 +439,7 @@ bash hpc.sh status
 bash hpc.sh log $CASE sparta
 bash hpc.sh pull $CASE sparta
 python sparta/arc_check.py runs/<name>/sparta                    # here, on the pulled dumps
-bash sparta/to_paraview.sh runs/<name>/sparta                    # needs a restart or grid_final.sparta: pull --all if missing
+bash sparta/to_paraview.sh                                       # needs a restart or grid_final.sparta: pull --all if missing
 
 # continue
 bash hpc.sh submit $CASE sparta_restart TARGET=3000000
@@ -576,7 +580,8 @@ bash hpc.sh submit $CASE su2_restart SU2_ITER=100000 -- -l select=1:ncpus=16:mpi
 
 #### Chaining jobs
 
-`hpc.sh` doesn't chain jobs, so jobs submitted one after another can run at the same time. Two
+`run_hpc.sh` chains the standard stages for you (`bash run_hpc.sh $CASE su2_init su2_refine`). For
+anything else, `hpc.sh` doesn't chain jobs, so jobs submitted one after another can run at the same time. Two
 jobs on one folder at once overwrite each other's results. Either wait until `bash hpc.sh status`
 no longer lists the first job, or make PBS hold the next job until the first one ends.
 `submit` prints the job ID that `qsub` returns (e.g. `1234567.<server>`). Pass it to the next
@@ -692,13 +697,6 @@ from handoff.handoff import handoff                # needs su2/flow.vtu
 from sparta.setup import setup as sparta_setup     # needs the handoff; rewrites in.sparta
 
 su2_setup("my_case.toml"); handoff("my_case.toml"); sparta_setup("my_case.toml")
-```
-
-`runnit.py` is a ready-made version of this. Edit `case =` and comment out the steps you don't
-want, then run:
-
-```bash
-python runnit.py
 ```
 
 The solvers still run from bash (`run_case.sh`).

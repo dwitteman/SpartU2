@@ -80,10 +80,13 @@ ffmpeg -framerate 10 -pattern_type glob -i 'image.*.png' -pix_fmt yuv420p hold.m
 ## View in ParaView
 
 ```bash
-bash sparta/to_paraview.sh runs/<name>/sparta                        # all flow.<step>.dump
-bash sparta/to_paraview.sh runs/<name>/sparta flow.540000.dump       # some
-MEAN_FROM=620000 bash sparta/to_paraview.sh runs/<name>/sparta       # mean from step 620000 on
+bash sparta/to_paraview.sh                        # all flow.<step>.dump
+bash sparta/to_paraview.sh flow.540000.dump       # some
+MEAN_FROM=620000 bash sparta/to_paraview.sh       # mean from step 620000 on
 ```
+
+The run is that of the case file in `$CASE` (in `$RUNS`, default `runs`). To convert another one, give its
+directory first: `bash sparta/to_paraview.sh runs/<name>/sparta [DUMP ...]`.
 
 Writes `runs/<name>/sparta/paraview/`:
 

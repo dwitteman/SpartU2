@@ -17,27 +17,32 @@ Field names are gas-neutral: `n_jet`, `rho_jet`, `u_x`, `u_r`, `T_jet`, `p_jet`,
 jet gas and `n_bg` for a separate chamber gas. Plot labels and ParaView titles use the species
 names, and `composite.vtr` stores them as field data (`jet_species`, `bg_species`).
 
+Run them from the repo root. The run is that of the case file in `$CASE`: `$RUNS/<name>`, with `name`
+from the case file and `RUNS` defaulting to `runs`. To analyse another run, give its directory as the
+first argument, e.g. `python3 Analysis/composite.py runs/<name>` (`runs/<name>/sparta` for
+`to_paraview.sh`); it takes precedence over `$CASE`.
+
 ```bash
-RUN=runs/ASDEX_cap_D2_Ar
+export CASE=examples/ASDEX_Cap_D2_Ar.toml   # as for run_case.sh
 
 # 0. (if needed) SPARTA mean over the averaged dumps, from the first averaged step on
-MEAN_FROM=1080000 bash sparta/to_paraview.sh $RUN/sparta
+MEAN_FROM=1080000 bash sparta/to_paraview.sh
 
 # 1. composite field: DSMC where SPARTA has gas, SU2 elsewhere -> composite.vtr
-python3 Analysis/composite.py $RUN
+python3 Analysis/composite.py
 
 # 2. divergence: spheres about the exit, radial profiles, centreline -> divergence.txt + CSVs
-python3 Analysis/divergence.py $RUN
+python3 Analysis/divergence.py
 
 # 3. figures from step 2 -> centreline.png, angular.png, radial.png, widths.png
-python3 Analysis/plots.py $RUN
+python3 Analysis/plots.py
 
 # 4. ParaView: SU2 above the axis, DSMC below (opens the GUI)
-pvpython Analysis/under_over_lay.py $RUN --field n
+pvpython Analysis/under_over_lay.py --field n
 
 # 5. Spit out all the overlayed plots
 for f in n T Mach p ux; do
-    pvpython Analysis/under_over_lay.py $RUN --field $f --png --no-gui
+    pvpython Analysis/under_over_lay.py --field $f --png --no-gui
 done
 
 ```
@@ -45,14 +50,14 @@ done
 Synthetic Pitot readings, to compare with Bi et al. 2023 Fig. 14 (after step 1):
 
 ```bash
-python3 Analysis/pitot.py $RUN [--ref points_read_off_fig14.csv] [--subsonic fm|ideal]
+python3 Analysis/pitot.py [--ref points_read_off_fig14.csv] [--subsonic fm|ideal]
 ```
 
 `massflow.py` needs only the SU2 solution, so it also runs before SPARTA is set up:
 
 ```bash
 # SU2 mass conservation: flow through x = const sections vs the inlet -> massflow_su2.csv
-python3 Analysis/massflow.py $RUN [--part su2_coarse4] [--x -10 0.5 2 10 30]
+python3 Analysis/massflow.py [--part su2_coarse4] [--x -10 0.5 2 10 30]
 ```
 
 | Script | Runs under | What it does |
@@ -63,6 +68,7 @@ python3 Analysis/massflow.py $RUN [--part su2_coarse4] [--x -10 0.5 2 10 30]
 | `under_over_lay.py` | pvpython | Builds a ParaView state with two views (whole chamber, near field) and opens it in the GUI. |
 | `massflow.py` | python3 | SU2 only. Mass flow through x = const sections (plus the outlet upstream of each), against the inlet. SU2's axisymmetric source-term formulation doesn't conserve ∫ρu·2πr dr exactly, so this measures discretization error: compare meshes, don't iterate longer. |
 | `pitot.py` | python3 | What a 3 mm Pitot probe would read, from the composite: Bi et al.'s Eqs. 4–9 (Rayleigh–Pitot with their low-Re correction when supersonic); subsonic, the free-molecular orifice-probe limit where Kn_p ≥ 1 instead of Sreekanth's Cp (not available). The corrections differ across M = 1, so the curves step there. Optional reference points (`line,coord_mm,p_pa,source`). |
+| `plume_divergence.py` | python3 | Side-view (line-of-sight) FWHM and cone angle of the D₂ plume, against the 28.4° measured by Rodriguez-Gonzalez et al. 2025. Arc-coupled runs of D₂ into another gas only. Reads the dumps itself, so it needs no `to_paraview.sh`; optional arguments `FIRST_STEP LAST_STEP` choose which. |
 | `common.py` | both | Shared code: run paths, gases, SPARTA columns, the DSMC region, coupling interface and walls. |
 
 ## Options worth knowing

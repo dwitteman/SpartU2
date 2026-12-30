@@ -49,13 +49,22 @@ STAGES=sparta bash run_case.sh
 TARGET=2000000 STAGES=sparta_restart bash run_case.sh               # continue to an absolute step
 
 # view
-bash sparta/to_paraview.sh runs/<name>/sparta
+bash sparta/to_paraview.sh                                       # the run of $CASE
 ```
 
 ### On a cluster (PBS)
 
 Set up and check each stage on your PC; run the long solves on the cluster with `hpc.sh`, which
 copies run folders there and back over ssh and submits `run_case.sh` with `qsub`.
+
+For the standard sequence use `run_hpc.sh`, which submits the stages and chains them:
+
+```bash
+bash run_hpc.sh examples/ASDEX_Cap_D2_Ar.toml su2_init               # or export CASE and leave the file out
+bash run_hpc.sh examples/ASDEX_Cap_D2_Ar.toml su2_refine sparta      # sparta waits for su2_refine
+bash hpc.sh pull examples/ASDEX_Cap_D2_Ar.toml su2 handoff sparta    # results back, once the jobs are done
+bash run_hpc.sh                                                      # lists the stages
+```
 
 Once per cluster:
 1. Clone this repository there. Build SPARTA, and SU2 if you'll run it there
