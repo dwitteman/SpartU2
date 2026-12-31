@@ -9,10 +9,13 @@
 #   flow.pvd + flow/             open this one: every flow.<step>.dump on the final (adapted) grid,
 #                                one time step each. Each cell has its own corners carrying its
 #                                values as point data (sparta/paraview_points.py), which ParaView
-#                                draws correctly with any OpenGL, including WSL's software renderer
+#                                draws correctly with any OpenGL, including WSL's software renderer.
+#                                Trimmed to the gas: cells inside the nozzle body (and inside a
+#                                coupling arc) are left out, and cells the wall crosses end at it
 #   flow_cells.pvd + flow_cells/ grid2paraview.py's own output: the same values as cell data on
 #                                the grid with shared corners. Use it for contours (Cell Data to
-#                                Point Data first); it only draws correctly with GPU OpenGL
+#                                Point Data first); it only draws correctly with GPU OpenGL.
+#                                Not trimmed: SPARTA's whole grid
 #   flow_mean.pvd + flow_mean/   the mean of the dumps, from step MEAN_FROM on (default: all of
 #                                them), as one data set; flow_cells_mean.pvd is its cell-data version
 #   nozzle.pvd + nozzle/         the nozzle wall and faceplate outline (when the run has nozzle.surf)
@@ -137,9 +140,13 @@ fi
 echo "converting ${#DUMPS[@]} flow dump(s) with $SPARTA_TOOLS/grid2paraview.py"
 (cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/grid2paraview.py" grid.txt flow_cells -r "${src[@]}")
 [[ -z $mean ]] || (cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/grid2paraview.py" grid.txt flow_cells_mean -r "$mean")
-echo "copying each cell's values to its own corners (point data) for display"
-(cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells.pvd flow)
-[[ -z $mean ]] || (cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells_mean.pvd flow_mean)
+surf=()   # the outline to cut out of the display grids (setup.py writes one of the two, or none)
+for f in body.surf nozzle.surf; do
+    if [[ -f $f ]]; then surf=("$RUN/$f"); break; fi
+done
+echo "copying each cell's values to its own corners (point data) for display${surf:+, trimmed to the gas along $(basename "${surf[0]}")}"
+(cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells.pvd flow "${surf[@]}")
+[[ -z $mean ]] || (cd paraview && "$PVPYTHON" "$HERE/paraview_points.py" flow_cells_mean.pvd flow_mean "${surf[@]}")
 if [[ -f nozzle.surf ]]; then
     (cd paraview && "$PVPYTHON" "$SPARTA_TOOLS/surf2paraview.py" "$RUN/nozzle.surf" nozzle > /dev/null)
 fi

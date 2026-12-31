@@ -54,7 +54,7 @@ limiter_freeze_iter = 1000      # freeze the limiter after this many iterations 
 # [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
 init_coarsen = 4
 init_back_pres_pa = [10000, 1000, 100, 10, 1, 0.1, 0.01]             # then back_pres_pa (0.04)
-init_cfl_max =      [20, 20, 50, 50, 50, 50, 50, 50]             # per step; the last value repeats
+init_cfl_max =      [20, 20, 50, 50, 20, 50, 50, 50]             # per step; the last value repeats
 init_iterations = [20000, 20000, 20000, 20000, 20000, 40000, 50000, 100000]
 
 # full mesh solver settings
@@ -64,7 +64,7 @@ second_order_cfl_max = 50
 second_order_iterations = 100000
 
 [handoff]
-coupling = "arc"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
+coupling = "plane"                   # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
 # arc_kn_factor = 1.0               # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
 #x_couple_D = "auto"                # plane coupling only: throat diameters downstream of the exit ("auto": from Kn_GLL)
 breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only

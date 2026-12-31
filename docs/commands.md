@@ -334,10 +334,10 @@ This writes to `runs/<name>/sparta/paraview/`. Open these files:
 
 | File | Contents |
 |---|---|
-| `flow.pvd` | every dump, as point data; displays correctly with any OpenGL, including WSL |
-| `flow_mean.pvd` | the mean of the dumps |
+| `flow.pvd` | every dump, as point data; displays correctly with any OpenGL, including WSL. Trimmed to the gas along the nozzle wall |
+| `flow_mean.pvd` | the mean of the dumps, trimmed the same way |
 | `nozzle.pvd` | nozzle wall and faceplate outline |
-| `flow_cells.pvd`, `flow_cells_mean.pvd` | cell data, for contours (apply Cell Data to Point Data first) |
+| `flow_cells.pvd`, `flow_cells_mean.pvd` | cell data, for contours (apply Cell Data to Point Data first). Not trimmed: the whole grid, 0 inside the nozzle body |
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -352,7 +352,7 @@ This writes to `runs/<name>/sparta/paraview/`. Open these files:
 
 ```bash
 pvpython sparta/paraview_dumps.py RUN_DIR OUT_DIR [--mean-from STEP] DUMP [DUMP ...]  # physical names, p, Mach, mean
-pvpython sparta/paraview_points.py CELLS.pvd NAME                                      # cell data -> per-cell point data
+pvpython sparta/paraview_points.py CELLS.pvd NAME [SURF]                               # cell data -> per-cell point data, trimmed along SURF
 ```
 
 ### SPARTA, without ParaView's Python

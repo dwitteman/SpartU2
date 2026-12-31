@@ -94,8 +94,12 @@ Writes `runs/<name>/sparta/paraview/`:
 |---|---|
 | `flow_mean.pvd` | **the mean of the dumps** (pooled as one averaging window: use this for T, p, Mach) |
 | `flow.pvd` | each dump, one time step each |
-| `flow_cells.pvd`, `flow_cells_mean.pvd` | the same as cell data, for contours |
+| `flow_cells.pvd`, `flow_cells_mean.pvd` | the same as cell data, for contours; not trimmed, 0 inside the nozzle body |
 | `nozzle.pvd` | the nozzle and body outline |
+
+SPARTA's grid always fills its rectangular box, so it has cells inside the nozzle body (and inside a
+coupling arc) that hold no gas. `flow.pvd` and `flow_mean.pvd` leave those out, and cut the cells the
+wall crosses along it.
 
 - Open `flow_mean.pvd` and `nozzle.pvd`, colour by an array; for `number_density` use a log scale
   with a custom range (cells inside the body are 0).
