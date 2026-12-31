@@ -16,10 +16,11 @@
 #   su2_init        initialization: coarse mesh ([su2] init_coarsen, default 4), first order,
 #                   from rest at the first of [su2] init_back_pres_pa, then a restart at each
 #                   lower pressure down to back_pres_pa, each step archived; then su2_refine
-#   handoff         coupling plane + inflow.sparta from flow.vtu    -> runs/<name>/handoff/
+#   handoff         convergence check of the SU2 solution (stops here if it fails), then
+#                   coupling plane + inflow.sparta from flow.vtu    -> runs/<name>/handoff/
 #   sparta_setup    grid + in.sparta + in.continue                  -> runs/<name>/sparta/
 #   sparta          SPARTA from an empty box (hold, grid adaptation, averaged run)
-#   sparta_restart  continue SPARTA from the newest restart.<step>.sparta up to step TARGET
+#   sparta_restart  continue SPARTA from the newest restart file up to step TARGET
 #
 # Settings (environment variables, or qsub -v NAME=value,...):
 #   CASE      case file (required)
@@ -40,7 +41,9 @@
 #   SCHEME    convective scheme, e.g. ROE, HLLC, SLAU2 (default: keep su2.cfg's, [su2] scheme from setup)
 #   LIMITER   slope limiter, e.g. VENKATAKRISHNAN, BARTH_JESPERSEN (default: keep su2.cfg's)
 #   LIMITER_ITER  freeze the limiter after this many iterations of the run (default: keep su2.cfg's)
+#   FORCE     1: hand off even if the SU2 convergence check fails (handoff/convergence.py)
 #   TARGET    last step for sparta_restart (default: newest restart step + [sparta] run_steps)
+#   RESTART   restart file for sparta_restart, e.g. restart.b.sparta (default: the newest)
 #   RUNS      runs directory (default: runs)
 #   PY, SU2_CFD, SPARTA   executables (default: python3, SU2_CFD, spa_mpi)
 #   JOB_ENV   bash file of settings sourced after ENV_FILE (hpc.sh submit writes one per job)
@@ -187,18 +190,26 @@ for stage in $STAGES; do
                 echo "next, the full mesh from it: FROM=$ic MUSCL=NO STAGES=\"su2_setup su2_refine\" bash run_case.sh"
             fi ;;
         handoff)
-            "$PY" handoff/handoff.py "$CASE" --runs "$RUNS" ;;
+            force=()
+            if [[ ${FORCE:-0} == 1 ]]; then force=(--force); fi
+            "$PY" handoff/handoff.py "$CASE" --runs "$RUNS" "${force[@]}" ;;
         sparta_setup)
             "$PY" sparta/setup.py "$CASE" --runs "$RUNS" ;;
         sparta)
             (cd "$SPA_DIR" && $MPIRUN "$SPARTA" -in in.sparta -screen none) ;;
         sparta_restart)
-            step=$(cd "$SPA_DIR" && ls restart.*.sparta 2>/dev/null \
-                   | sed -n 's/^restart\.\([0-9]*\)\.sparta$/\1/p' | sort -n | tail -1 || true)
-            [[ -n $step ]] || { echo "ERROR: no restart.<step>.sparta in $SPA_DIR" >&2; exit 1; }
+            # the newest file: restart.a/b.sparta (overwritten in turn) or restart.<step>.sparta
+            rfile=${RESTART:-$(cd "$SPA_DIR" && ls -t restart.*.sparta 2>/dev/null | head -1 || true)}
+            [[ -n $rfile && -f $SPA_DIR/$rfile ]] || { echo "ERROR: no restart file ${rfile:-restart.*.sparta} in $SPA_DIR" >&2; exit 1; }
+            step=${rfile#restart.}; step=${step%.sparta}
+            if [[ ! $step =~ ^[0-9]+$ ]]; then  # not in the name: SPARTA reads it from the file
+                step=$(cd "$SPA_DIR" && printf 'read_restart %s\nvariable s equal step\nprint "restart_step $s"\n' "$rfile" \
+                       | $MPIRUN "$SPARTA" -log none | sed -n 's/^restart_step \([0-9]*\).*/\1/p' || true)
+                [[ -n $step ]] || { echo "ERROR: can't read $SPA_DIR/$rfile (cut off while writing?): set RESTART to another restart file" >&2; exit 1; }
+            fi
             target=${TARGET:-$((step + $(case_value sparta run_steps 1000)))}
-            echo "continuing from restart.$step.sparta up to step $target"
-            (cd "$SPA_DIR" && $MPIRUN "$SPARTA" -in in.continue -var target "$target" \
+            echo "continuing from $rfile (step $step) up to step $target"
+            (cd "$SPA_DIR" && $MPIRUN "$SPARTA" -in in.continue -var target "$target" -var restart "$rfile" \
                 -var seed $((10007 + step)) -log "log.$step-$target.sparta" -screen none) ;;
         *)
             echo "ERROR: unknown stage '$stage'" >&2; exit 1 ;;

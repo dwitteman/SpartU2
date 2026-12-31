@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """SU2 -> SPARTA handoff: place the coupling plane and write the DSMC inflow.
 
-Usage: python handoff/handoff.py CASE.toml [--runs RUNS_DIR] [--su2 FLOW.vtu]
+Usage: python handoff/handoff.py CASE.toml [--runs RUNS_DIR] [--su2 FLOW.vtu] [--check | --force]
 
-Reads the SU2 solution (RUNS/<name>/su2/flow.vtu by default) and writes RUNS/<name>/handoff/:
+Reads the SU2 solution (RUNS/<name>/su2/flow.vtu by default), checks that it is converged where
+SPARTA uses it (handoff/convergence.py) and stops if it isn't (--force: go on anyway; --check:
+only check). Writes RUNS/<name>/handoff/:
+  convergence.txt  the convergence check
   handoff.toml   coupling surface, Kn_GLL there, mass flows, the SU2 file used (read by sparta/setup.py)
   inflow.sparta  plane coupling: SU2 n, v, T on the plane, for SPARTA's fix emit/face/file
   arc.csv        arc coupling: SU2 n, v, T on each line of the arc, for fix emit/surf
@@ -42,6 +45,7 @@ if __package__ in (None, ""):  # allow `python handoff/handoff.py` as well as `-
 
 from handoff import arc as harc
 from handoff import breakdown_2d as b2d
+from handoff import convergence
 from handoff import report
 from lib.common import die, get, get_first, load_case, log
 from lib.su2_field import Su2Field
@@ -109,8 +113,27 @@ def read_handoff(run_root) -> dict:
     return load_case(f)["handoff"]
 
 
-def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
-    """Write RUNS/<name>/handoff/ from the SU2 solution. Returns that directory."""
+def check_su2(case, vtu, field, out, x_c, m_surf, arc=None, force=False) -> bool:
+    """Run the convergence check and write out/convergence.txt. True if the solution passed; a
+    failure stops here, before anything for SPARTA is written, unless force."""
+    results, rows = convergence.evaluate(case, vtu, field, x_c, m_surf, arc)
+    txt = convergence.text(results, rows, vtu)
+    (out / "convergence.txt").write_text(txt)
+    print(txt, flush=True)
+    failed = [name for level, name, _ in results if level == "FAIL"]
+    if failed and not force:
+        old = (f" {out / 'handoff.toml'} is from an earlier handoff: don't run SPARTA from it."
+               if (out / "handoff.toml").is_file() else "")
+        die(f"SU2 solution failed the convergence check ({', '.join(failed)}): see {out / 'convergence.txt'}.{old} "
+            f"To hand it off anyway: --force (run_case.sh: FORCE=1)")
+    if failed:
+        log(f"WARNING: SU2 solution failed the convergence check ({', '.join(failed)}); going on (--force)")
+    return not failed
+
+
+def handoff(case_path, runs_dir="runs", su2_vtu=None, force=False, check_only=False) -> Path:
+    """Write RUNS/<name>/handoff/ from the SU2 solution. Returns that directory.
+    check_only: write only convergence.txt."""
     case_path = Path(case_path).resolve()
     case = load_case(case_path)
     name = get(case, "case", "name")
@@ -152,6 +175,9 @@ def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
                              float(hopt(case, "arc_axis_deg", 3.0)))
         seg = harc.segment_states(field, gas, arc["pts"])
         flows = harc.arc_flows(seg, gas.mass)
+        passed = check_su2(case, vtu, field, out, float(arc["pts"][0, 0]), flows["mdot_net"], arc, force)
+        if check_only:
+            return out
         to = "the lip" if arc["end"] == "lip" else "the nozzle wall"
         harc.write_arc(out / "arc.csv", seg, header=f"{src}\nSU2 state at the middle of each arc line, from "
                        f"the axis to {to}: nrho [1/m3], u, v, un (into the DSMC side) [m/s], T [K], rho [kg/m3]")
@@ -174,6 +200,9 @@ def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
         r_wall = float(min(Rext, field.r_top([x_c])[0]))  # edge of the flow on the plane
         plane = inflow.sample_plane(field, gas, x_c, inflow.plane_radii(field, x_c, r_wall))
         flows = inflow.plane_summary(plane, gas.mass)
+        passed = check_su2(case, vtu, field, out, x_c, flows["mdot_net"], force=force)
+        if check_only:
+            return out
         inflow.write_inflow(out / "inflow.sparta", plane, rot=gas.rotdof > 0, vib=gas.vibdof > 0,
                             header=f"{src}\nSU2 state on x = {x_c:.10g} m: nrho [1/m3], v [m/s], T [K]")
         mode = "auto" if mode == "auto" else "forced"
@@ -189,6 +218,7 @@ def handoff(case_path, runs_dir="runs", su2_vtu=None) -> Path:
         f"# Written by handoff/handoff.py from {case_path.name}; read by sparta/setup.py\n"
         f"[handoff]\n"
         f'su2_vtu = "{vtu}"\n'
+        f"su2_converged = {str(passed).lower()}     # convergence.txt; false: handed off with --force\n"
         f'coupling = "{coupling}"\n'
         f'mode = "{mode}"\n'
         f"x_couple_m = {x_c:.10g}{'     # where the arc meets the axis' if arc else ''}\n"
@@ -236,8 +266,11 @@ def main(argv=None):
     ap.add_argument("case", help="case file")
     ap.add_argument("--runs", default="runs", help="runs directory (default: ./runs)")
     ap.add_argument("--su2", help="SU2 flow.vtu (default: RUNS/<name>/su2/flow.vtu)")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--check", action="store_true", help="only check that the SU2 solution is converged")
+    g.add_argument("--force", action="store_true", help="hand off even if the convergence check fails")
     args = ap.parse_args(argv)
-    handoff(args.case, args.runs, args.su2)
+    handoff(args.case, args.runs, args.su2, args.force, args.check)
 
 
 if __name__ == "__main__":

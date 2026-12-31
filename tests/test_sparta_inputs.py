@@ -62,7 +62,7 @@ def test_hold_without_adapt_just_runs():
 
 def test_continue_reads_restart_and_does_not_adapt():
     c = commands(in_continue("case.toml", "n2", 10000, **IO))
-    assert c.index("read_restart restart.*.sparta balance rcb cell") < index_of(c, r"fix avg")
+    assert c.index("read_restart ${restart} balance rcb cell") < index_of(c, r"fix avg")
     assert not any("adapt_grid" in x for x in c)
     assert c[-len(FINAL) - 1:] == ["run ${target} upto"] + FINAL
 
@@ -178,7 +178,7 @@ def test_averages_sample_every_n_steps():
 def test_output_settings_checks():
     sp = lambda **k: {"sparta": k}
     assert output_settings(sp(output_every=20000, average_steps=20000, sample_every=10), 1020000, 500000) == \
-        dict(out_every=20000, avg_steps=20000, sample_every=10, restart_every=500000)
+        dict(out_every=20000, avg_steps=20000, sample_every=10, restart_every=500000, restart_keep_all=False)
     # the output interval need not divide the hold or the run any more
     assert output_settings(sp(output_every=100000, average_steps=100000), 1020000, 500000)["out_every"] == 100000
     assert output_settings(sp(), 25000, 10000)["out_every"] == 5000  # default: gcd of the two
@@ -203,4 +203,13 @@ def test_continuation_starts_averaging_on_a_multiple_of_output_every():
     c = commands(in_continue("case.toml", "n2", 10000, **IO))
     i = c.index("variable align equal ceil(step/5000)*5000")
     assert c[i + 1:i + 3] == ["run ${align} upto", "run 1"]
-    assert c.index("read_restart restart.*.sparta balance rcb cell") < i < index_of(c, r"fix avg")
+    assert c.index("read_restart ${restart} balance rcb cell") < i < index_of(c, r"fix avg")
+
+
+def test_restart_files_overwrite_in_turn_unless_all_are_kept():
+    case = {"sparta": {"output_every": 5000, "restart_every": 10000}}
+    for keep, files in ((False, "restart.a.sparta restart.b.sparta"), (True, "restart.*.sparta")):
+        case["sparta"]["restart_keep_all"] = keep
+        io = output_settings(case, 0, 20000)
+        for text in (in_run("c", BOX, "N2", "n2", 1e17, 1e-8, 20000, **io), in_continue("c", "n2", 20000, **io)):
+            assert f"restart 10000 {files}" in commands(text)

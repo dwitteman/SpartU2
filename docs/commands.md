@@ -85,7 +85,7 @@ order given, and the script stops at the first one that fails.
 | `su2_restart` | `SU2_CFD` from `restart_flow.dat` (old results copied to `archive/<n>/` first) | same |
 | `su2_refine` | `su2/remap_restart.py` from `su2_coarse<FROM>/`, then `SU2_CFD` from that | same |
 | `su2_init` | Coarse mesh, first order, from rest, then down the `[su2] init_back_pres_pa` ramp | `su2_coarse<N>/`, each step archived |
-| `handoff` | `python handoff/handoff.py CASE --runs RUNS` | `runs/<name>/handoff/`, including `report.txt` and `report.png` |
+| `handoff` | `python handoff/handoff.py CASE --runs RUNS` (stops if SU2 isn't converged; `FORCE=1` goes on) | `runs/<name>/handoff/`, including `convergence.txt`, `report.txt` and `report.png` |
 | `sparta_setup` | `python sparta/setup.py CASE --runs RUNS` | `runs/<name>/sparta/`: `in.sparta`, `in.continue`, grid, `setup.log` |
 | `sparta` | `spa_mpi -in in.sparta -screen none`, starting from an empty box | `log.sparta`, `flow.<step>.dump`, `restart.<step>.sparta` |
 | `sparta_restart` | `spa_mpi -in in.continue` from the newest restart, up to `TARGET` | `log.<from>-<to>.sparta`, more dumps |
@@ -281,7 +281,8 @@ python su2/remap_restart.py runs/<name>/su2_coarse4/restart_flow.dat runs/<name>
 
 ```bash
 # Coupling plane or arc, plus inflow for SPARTA (stage handoff)
-python handoff/handoff.py CASE [--runs RUNS] [--su2 path/to/flow.vtu]
+# Stops if the SU2 solution isn't converged; --check: only check; --force: go on anyway
+python handoff/handoff.py CASE [--runs RUNS] [--su2 path/to/flow.vtu] [--check | --force]
 
 # Print the breakdown (Kn_GLL) profile of an SU2 solution without writing anything
 python handoff/breakdown_gll.py CASE [--runs RUNS] [--su2 flow.vtu]   # along the axis; case defaults to config.toml

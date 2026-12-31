@@ -89,7 +89,7 @@ done
 [[ -f paraview_grid.txt ]] || { echo "ERROR: no paraview_grid.txt in $RUN: rerun sparta/setup.py" >&2; exit 1; }
 
 # ---- the grid the dumps are on ------------------------------------------------------------
-newest_restart=$(ls restart.*.sparta 2>/dev/null | sort -t. -k2,2n | tail -1 || true)
+newest_restart=$(ls -t restart.*.sparta 2>/dev/null | head -1 || true)
 if [[ ! -f grid_final.sparta ]]; then
     [[ -n $newest_restart ]] || { echo "ERROR: no grid_final.sparta and no restart file to recover it from" >&2; exit 1; }
     SPA_SERIAL=${SPA_SERIAL:-$([[ -n $spa_src && -x $spa_src/spa_serial ]] && echo "$spa_src/spa_serial" || echo spa_serial)}

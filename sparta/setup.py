@@ -88,11 +88,13 @@ def setup(case_path, runs_dir="runs") -> Path:
         wall = None
         x_end = float(arc["x2"][-1])
         if x_end < 0:
-            # breakdown inside the nozzle: the arc ends on the nozzle wall, and the box starts just
-            # upstream of that, inside the nozzle body; the wall from there to the exit is a wall
+            # breakdown inside the nozzle: the arc ends on the nozzle wall, and the wall from there to
+            # the exit is a wall. With a flat faceplate the box starts just upstream of the arc's end,
+            # inside the nozzle body; around an inserted nozzle it still starts at the backplane
             wall = ssurf.wall_profile(field, x_end)
             wall[1][0] = float(arc["r2"][-1])  # the arc's own end point
-            x_back = x_end - float(arc["r2"][-1])
+            if not R_o:
+                x_back = x_end - float(arc["r2"][-1])
         box = (x_back, Lx, 0.0, Rext)
         pts, types, custom = ssurf.arc_body(arc, R_e, x_back, box, R_o, wall=wall)
         walls = dict(T=T_wall, arc=True, pts=pts, types=types, custom=custom, n_arc=len(arc["x1"]),
@@ -224,9 +226,8 @@ def setup(case_path, runs_dir="runs") -> Path:
            if arc_mode else f"coupling plane at x = {x_c/D:.4g} D"),
         (f"walls: the SU2 region inside the arc (removes particles that reach it) and the nozzle "
          + (f"body, outer radius {walls['R_o']*1e3:.4g} mm, {walls['L_d']*1e3:.4g} mm out of the backplane "
-            f"(xlo, a wall)" if walls["R_o"] else
-            "with a flat faceplate at the exit" + ("" if walls["x_end"] >= 0 else
-                                                   ", its wall from the arc's end to the lip"))
+            f"(xlo, a wall)" if walls["R_o"] else "with a flat faceplate at the exit")
+         + ("" if walls["x_end"] >= 0 else ", its bore wall from the arc's end to the lip")
          + f"; diffuse at {walls['T']:g} K (body.surf)" if arc_mode else
          f"walls: nozzle from r = {walls['r_plane']*1e3:.4g} mm at the plane to {walls['r_exit']*1e3:.4g} mm "
          f"at the exit ({walls['n_wall']} lines), and the faceplate; diffuse at {walls['T']:g} K (nozzle.surf)"
@@ -259,7 +260,8 @@ def setup(case_path, runs_dir="runs") -> Path:
             f"log10 n from {hold['images']['lo']:g} to {hold['images']['hi']:g}")
          if hold["images"] else "images: none"),
         f"run: {run_steps} steps ({run_steps * dt:.3g} s); output every {out_every} (averaged over the "
-        f"last {avg_steps}, sampled every {sample_every}); restart file every {restart_every}; "
+        f"last {avg_steps}, sampled every {sample_every}); restart file every {restart_every}"
+        + ("" if io["restart_keep_all"] else " (two files, overwritten in turn)") + f"; "
         f"one transit of the box at the max inflow speed takes {(Lx - max(x_c, 0.0)) / max(ho['u_max'], 1.0) / dt:.3g} steps",
         f"  {out['dumps']} averaged dumps, steps {out['start'] + out_every} to {out['last']}"
         + (f"; steps {pre} to {out['start']} run without averaging to reach a multiple of output_every"
@@ -473,7 +475,8 @@ def output_settings(case, pre, run_steps) -> dict:
         die(f"sparta.run_steps = {run_steps} ends before the first averaged output: dumps fall on "
             f"multiples of output_every = {out_every}, and the averaging starts at the first one after "
             f"the hold (step {output_steps(pre, run_steps, out_every)['start']})")
-    return dict(out_every=out_every, avg_steps=avg_steps, sample_every=sample_every, restart_every=restart_every)
+    return dict(out_every=out_every, avg_steps=avg_steps, sample_every=sample_every, restart_every=restart_every,
+                restart_keep_all=bool(get(case, "sparta", "restart_keep_all", False)))
 
 
 def output_steps(pre, run_steps, out_every) -> dict:
@@ -632,14 +635,16 @@ dump            flow grid all {out_every} flow.*.dump {cols}
 """
 
 
-def _housekeeping(restart_every, nlog) -> str:
-    """Stats, load balancing and restart files."""
+def _housekeeping(restart_every, nlog, keep_all=False) -> str:
+    """Stats, load balancing and restart files: two that overwrite each other in turn (one is
+    always complete if the job dies while writing), or with keep_all one per restart step."""
+    files = "restart.*.sparta" if keep_all else "restart.a.sparta restart.b.sparta"
     return f"""\
 stats           {nlog}
 stats_style     step cpu np nattempt ncoll
 stats_modify    flush yes          # write each stats line to the log at once (tail -f shows progress)
 fix             lb balance {max(nlog * 2, 1)} 1.1 rcb part
-restart         {restart_every} restart.*.sparta
+restart         {restart_every} {files}
 """
 
 
@@ -727,7 +732,7 @@ def _hold_block(hold, walls=None) -> str:
 
 
 def in_run(case_name, box, species, stem, fnum, dt, run_steps, out_every, avg_steps, restart_every,
-           hold=None, walls=None, chamber=None, sample_every=1) -> str:
+           hold=None, walls=None, chamber=None, sample_every=1, restart_keep_all=False) -> str:
     """Coupled DSMC run from an empty box: SU2 inflow on xlo; an optional transient hold
     with grid adaptation; then run_steps with averaged output every out_every steps (from the
     first multiple of out_every after the hold); restart files every restart_every steps and at
@@ -765,7 +770,7 @@ global          weight cell radius
 global          fnum {fnum:.4g}
 {schamber.gas_block(chamber, species, stem)}timestep        {dt:.4g}
 
-{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{schamber.fill_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
+{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{schamber.fill_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1), restart_keep_all)}
 {_hold_block(hold, walls)}# ---- run with averaged output ------------------------------------------------------------
 {align}{_FIRST_STEP_NOTE}
 {_averaging(out_every, avg_steps, chamber, species, sample_every)}
@@ -775,14 +780,15 @@ write_restart   restart.*.sparta
 
 
 def in_continue(case_name, stem, run_steps, out_every, avg_steps, restart_every, walls=None,
-                chamber=None, species=None, sample_every=1) -> str:
+                chamber=None, species=None, sample_every=1, restart_keep_all=False) -> str:
     """Continue a run from its latest restart file, up to timestep `target`. The averaging starts
     at the first multiple of out_every at or after the restart, so the output settings may differ
     from the run being continued."""
     return f"""\
 # Generated by sparta/setup.py from {case_name} -- edit the case file, not this.
-# Continue the DSMC run from the latest restart.<step>.sparta, up to timestep `target`:
-#   mpirun -n N spa_mpi -in in.continue -var target 30000
+# Continue the DSMC run from a restart file, up to timestep `target`:
+#   mpirun -n N spa_mpi -in in.continue -var target 30000 -var restart restart.a.sparta
+# (run_case.sh's sparta_restart picks the newest file; the default here is the highest-numbered one)
 # Works with a different N than the original run. The restart file holds the grid (as
 # adapted after the hold), particles, species, mixture, global settings (fnum, weight,
 # gridcut), timestep size and step number; everything else is defined again here.
@@ -790,12 +796,13 @@ def in_continue(case_name, stem, run_steps, out_every, avg_steps, restart_every,
 # written after the adaptation (the one at the end of the hold or later).
 
 variable        target index {2 * run_steps}
+variable        restart index restart.*.sparta
 variable        seed index 23456      # use a new seed for each continuation
 seed            ${{seed}}
 
-read_restart    restart.*.sparta balance rcb cell
+read_restart    ${{restart}} balance rcb cell
 collide         vss gas {"gas.vss" if schamber.multi(chamber) else f"{stem}.vss"}
-{_walls_restart(walls)}{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1))}
+{_walls_restart(walls)}{_inflow(walls, chamber)}{schamber.boundary_cmds(chamber)}{_housekeeping(restart_every, max(out_every // 10, 1), restart_keep_all)}
 # averaged windows end on multiples of output_every ({out_every}) counted from step 0: run without
 # averaging up to the first one at or after the restart (no steps if the restart is on one)
 variable        align equal ceil(step/{out_every})*{out_every}

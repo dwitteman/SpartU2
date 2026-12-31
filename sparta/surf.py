@@ -98,11 +98,11 @@ def arc_body(arc, R_exit, x_back, box, R_o=None, wall=None):
 
     An arc inside the nozzle (breakdown before the exit) ends on the nozzle wall instead of the
     lip. Then wall = (x_w, r_w), the wall from the arc's end to the exit (wall_profile), and the
-    outline also takes in the nozzle upstream of the arc; after the faceplate it runs from the lip
-    back up the wall to the arc's end (flat faceplate only):
+    outline also takes in the nozzle upstream of the arc; after the lip face or faceplate it runs
+    from the lip back up the wall to the arc's end:
 
         arc's end on the wall -> arc, back to the axis -> below the axis -> out past x_back ->
-        up above the chamber -> across to x = 0 -> down the faceplate to the lip -> up the wall.
+        up to R_o (or above the chamber) -> across to x = 0 -> down to the lip -> up the wall.
     """
     xlo, xhi, ylo, yhi = box
     pad = 0.02 * max(xhi - xlo, yhi - ylo)
@@ -114,13 +114,13 @@ def arc_body(arc, R_exit, x_back, box, R_o=None, wall=None):
     if inner:
         if wall is None:
             die("an arc that ends on the nozzle wall needs the wall profile (sparta/surf.wall_profile)")
-        if R_o:
-            die("an arc inside an inserted nozzle (geometry.noz_depth_mm) is not supported")
         x_w, r_w = (np.asarray(v, float) for v in wall)
         if abs(x_w[0] - x[-1]) > 1e-9 * R_exit or abs(r_w[0] - r[-1]) > 1e-6 * r_w[0] or abs(x_w[-1]) > 1e-12:
             die("the wall profile must run from the arc's end on the wall to the exit: rerun sparta/setup.py")
         if not x_back < x[-1]:
-            die("the box must start upstream of where the arc meets the nozzle wall")
+            die(f"the box must start upstream of where the arc meets the nozzle wall (x = {x[-1] * 1e3:.4g} mm)"
+                + (f", but the backplane is at x = {x_back * 1e3:.4g} mm: an arc that reaches back past the "
+                   f"backplane of an inserted nozzle (geometry.noz_depth_mm) is not supported" if R_o else ""))
     elif abs(x[-1]) > 1e-12 or abs(r[-1] - R_exit) > 1e-9 * R_exit:
         die("the arc must run from the axis to the lip corner (0, R_exit) or to the nozzle wall: "
             "rerun handoff/handoff.py")

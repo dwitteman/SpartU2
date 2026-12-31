@@ -153,14 +153,15 @@ def test_inner_arc_refuses_a_contour_it_cannot_follow():
         harc.build_inner_arc(f, np.where(gap, 0.0, kn), THR)
 
 
-def test_inner_body_outline_holds_the_core_and_the_nozzle_upstream(tmp_path):
+@pytest.mark.parametrize("R_o", [None, 3 * RT])  # flat faceplate; body inserted into the chamber
+def test_inner_body_outline_holds_the_core_and_the_nozzle_upstream(R_o):
     f, kn = nozzle_field()
     seg = harc.segment_states(f, D2, harc.build_arc(f, kn, THR, RT, XC, RT, smooth=1)["pts"])
     x_end = seg["x2"][-1]
     wall = (np.linspace(x_end, 0.0, 6), np.full(6, RT))
-    x_back = x_end - RT
+    x_back = x_end - (5 * RT if R_o else RT)  # inserted: the backplane
     box = (x_back, LX, 0.0, REXT)
-    pts, types, custom = ssurf.arc_body(seg, RT, x_back, box, wall=wall)
+    pts, types, custom = ssurf.arc_body(seg, RT, x_back, box, R_o, wall=wall)
     n_arc = len(seg["x1"])
     assert types[:n_arc] == [ssurf.ARC] * n_arc and set(types[n_arc:]) == {ssurf.WALL}
     inside = ssurf.polygon_test(pts)
@@ -170,6 +171,8 @@ def test_inner_body_outline_holds_the_core_and_the_nozzle_upstream(tmp_path):
     assert inside(xm, 2 * RT)                                            # the nozzle body
     assert not inside(xm, 0.5 * (g + RT))                                # DSMC gas between the core and the wall
     assert not inside(0.5 * XT, 0.1 * RT) and not inside(1e-3, 2 * RT)   # past the tip; the chamber
+    # above the body: chamber gas around an inserted nozzle, solid behind a flat faceplate
+    assert inside(x_back + 0.1 * RT, 3.5 * RT) == (R_o is None)
     # SPARTA's outward normal z x (p2 - p1) of every line inside the box points into the gas
     P = np.asarray(pts)
     a, b = P, np.roll(P, -1, axis=0)
@@ -181,8 +184,8 @@ def test_inner_body_outline_holds_the_core_and_the_nozzle_upstream(tmp_path):
     assert inside(*(mid[inbox] - eps * nrm[inbox]).T).all()
     with pytest.raises(SystemExit, match="wall profile"):
         ssurf.arc_body(seg, RT, x_back, box)
-    with pytest.raises(SystemExit, match="inserted nozzle"):
-        ssurf.arc_body(seg, RT, x_back, box, R_o=2 * RT, wall=wall)
+    with pytest.raises(SystemExit, match="past the backplane"):  # the arc reaches back past it
+        ssurf.arc_body(seg, RT, 0.5 * x_end, box, R_o=3 * RT, wall=wall)
 
 
 @pytest.mark.parametrize("u, flagged", [(1500.0, False), (100.0, True)])

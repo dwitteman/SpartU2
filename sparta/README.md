@@ -154,6 +154,13 @@ get per-species columns.
 
 `ylo` is the axis; walls are diffuse at `[su2] wall_temp_K`.
 
+**Arc ending inside the nozzle or capillary** (low plenum pressure): the bore wall from the arc's end
+to the lip is a diffuse wall in `body.surf`, with a flat faceplate or an inserted body
+(`noz_depth_mm`). Around an inserted body the box still starts at the backplane, so the arc must
+end downstream of it. The gas usually crosses such an arc subsonically, and SPARTA then sets its
+own mass flow: compare it with SU2's (`arc_check.py`, and the flow through the exit) before using
+the results.
+
 ## Outputs (`runs/<name>/sparta/`)
 
 | File | Contents |
@@ -166,7 +173,8 @@ get per-species columns.
 | `<gas>.species`, `<gas>.vss` (`gas.*` with a background) | gas data |
 | `flow.<step>.dump` | averaged cells; columns listed in `flow_columns.txt` |
 | `arc_check.csv` | written by `sparta/arc_check.py`: per arc line, DSMC against SU2 just outside it |
-| `restart.<step>.sparta` | restart files |
+| `restart.a.sparta`, `restart.b.sparta` | restart files, overwritten in turn every `restart_every` steps (`[sparta] restart_keep_all = true`: keep them all, as `restart.<step>.sparta`) |
+| `restart.<step>.sparta` | restart at the end of the hold and adaptation, and at the end of the run |
 | `grid_final.sparta`, `grid_final.<step>.dump` | the grid after adaptation (the dumps are on it) |
 | `image.<step>.ppm` | hold images |
 | `log.sparta`, `log.<from>-<to>.sparta` | SPARTA logs |

@@ -78,6 +78,47 @@ ParaView views, figures) and this file's 2026-12-11 entry.
 
 ## Log
 
+### 2026-12-30: arc inside an inserted capillary (0.1 bar)
+
+- `sparta_setup` stopped on `examples/ASDEX_cap_0p1_bar.toml`: the arc runs from −0.040 mm on the
+  axis to the capillary wall at −0.694 mm, and `arc_body` refused that with an inserted body. Now
+  supported: the outline goes round the body (R_o) and back up the bore wall, and the box starts at
+  the backplane. An arc reaching back past the backplane is still refused.
+- Short local SPARTA test (the PC's build: SPARTA master `57dfb09b`, June 2026, which prints
+  "24 Sep 2025"; it uses the arc's temperatures but lacks the Nov 2026 emission, vanish and cut-cell
+  fixes in `dc8edf99`, so repeat the mass-flow numbers on the cluster; 4 ranks, `ppc_target` 30, 20k hold + 10k adaptation
+  + 30k averaged steps, ~74k particles): runs through, no gas inside the solid. Next to the arc
+  DSMC/SU2 n is 0.90–0.99 and u_n 1.14–1.54.
+- **SPARTA carries ~10–15% more mass than SU2** (through the bore just before the exit 1.15x; closed
+  box around the exit 1.08–1.12x per dump). 99% of the flow crosses the arc subsonically. The N₂ nozzle's
+  subsonic arc gave +47%.
+
+### 2026-12-30: convergence check in the handoff
+
+- New `handoff/convergence.py`, called by `handoff/handoff.py` before it writes anything; a failure
+  stops the handoff (`--force` / `FORCE=1` overrides, `--check` only checks). The mass-flow functions
+  moved from `Analysis/massflow.py` to `lib/massflow.py`.
+- Limits set from existing solutions (mass flow against the inlet; residual = sum of |mass
+  residual| upstream of the coupling surface over the inlet flow):
+
+  | Solution | bore, worst | coupling surface | past exit, worst judged | residual | result |
+  |---|---|---|---|---|---|
+  | 1 bar, 2nd order | +0.46% | +0.84% | +3.5% | 7e-12 | pass |
+  | 0.6 bar, 2nd order | +0.47% | +0.84% | +2.2% | 2e-8 | pass |
+  | 0.1 bar, 2nd order (arc inside the capillary) | +0.40% | +0.49% | – | 2e-7 | pass |
+  | 1 bar, 2nd order, stalled at CFL 0.5 (`archive/2`) | +0.47% | +0.85% | +5.7% | 8e-4 | fail |
+  | N₂ 4225 Pa, 2nd order, limiter not frozen | +0.72% | +0.74% | – | 5e-3 | fail |
+  | 1 bar, 1st order | +7.8% | +4.9% | +23% | 5e-11 | fail |
+  | 0.6 bar, 1st order | +6.8% | +7.3% | +16% | 2e-10 | fail |
+  | 0.5 bar, 1st order | +6.3% | +6.8% | +22% | 2e-10 | fail |
+  | 0.1 bar, 1st order | +1.9% | +2.4% | – | 6e-4 | fail |
+  | N₂ 4225 Pa, 1st order | −1.2% | −2.0% | – | 4e-10 | fail |
+
+- `Analysis/massflow.py` counts the chamber gas beside an inserted body in its x < 0 planes, so its
+  numbers there (+1.8% at −0.1 mm in the 12-14 table) are not the bore alone (+0.46%).
+- 0.1 bar passes, but `report.txt` flags its arc: 99% of the flow crosses it subsonically and SPARTA
+  would emit 5.4x the net flow.
+
 ### 2026-12-14: new SU2 defaults from the convergence tests
 
 - `su2/setup.py`: `limiter_freeze_iter` default 999999 → **1000**; CFL cap 5000 → **1000**;

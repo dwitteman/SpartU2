@@ -8,17 +8,43 @@ DSMC inflow. Run it again whenever SU2 changes, then `sparta/setup.py`.
 python handoff/handoff.py my_case.toml                    # stage "handoff" in run_case.sh
 python handoff/handoff.py my_case.toml --su2 other/flow.vtu
 python handoff/handoff.py my_case.toml --runs /scratch/runs
+python handoff/handoff.py my_case.toml --check            # only the convergence check
+python handoff/handoff.py my_case.toml --force            # hand off although it fails (run_case.sh: FORCE=1)
 ```
 
 ## Outputs (`runs/<name>/handoff/`)
 
 | File | Contents |
 |---|---|
+| `convergence.txt` | the check of the SU2 solution (next section) |
 | `handoff.toml` | the coupling surface, Kn there, SU2 net and emitted mass flows, the SU2 file used (read by `sparta/setup.py`) |
 | `inflow.sparta` | plane: SU2 n, velocity and T on the plane (`fix emit/face/file` table) |
 | `arc.csv` | arc: one row per arc line from the axis to the lip (or the nozzle wall), with the SU2 state at its middle |
 | `report.txt`, `report.png` | checks and plots (below) |
 | `kn_profile.csv` | x [m], x/D and the breakdown module's Kn along x |
+
+## Convergence check
+
+Before writing anything for SPARTA, the handoff checks the SU2 solution (`convergence.py`) and
+stops if a check fails, so a chained job doesn't go on to SPARTA.
+
+| Check | Limit | If it fails |
+|---|---|---|
+| inlet flow: flat over the last 20% of the run (at least 1000 iterations), from `su2.log` | drift 0.1%, variation 0.5%; run ≥ 2000 iterations | not steady: `su2_restart` |
+| residual: mass residual summed upstream of the plane or arc, over the inlet flow | 1e-3 | not steady there: `su2_restart` with `LIMITER_ITER=1000` |
+| capillary flow: mass flow through sections of the bore, and through the plane or arc, against the inlet | 1.5% | first order or too coarse: `MUSCL=YES`, or refine the mesh |
+| past the exit: the same 0.25, 1, 2.5 and 5 exit diameters past the exit, as far as the plane or arc reaches | 5% | as above, or the plume near the exit isn't steady yet |
+| residual drop: rms[Rho] against its highest value in this folder's runs, `archive/` included | 2 orders of magnitude; **warning only** | see below |
+
+- **rms[Rho] only warns** because it covers the whole chamber: what is left of it is mostly the thin
+  plume, which SPARTA recomputes. The residual check looks at the gas that is handed over.
+- **Flat is not enough:** first-order solutions are flat to six figures and still gain 7–8% of
+  their mass along the capillary (second order: 0.5%).
+- **Past the exit** the limit is looser because SU2 makes mass where the jet expands (below). With the
+  plane or arc inside the nozzle, nothing past it is judged.
+- A pass is about the SU2 solution only. Whether the plane or arc is a sound place to couple is in
+  `report.txt`, whose flags don't stop the handoff: read them too.
+- `handoff.toml` records the result as `su2_converged`.
 
 ## Plane or arc
 
@@ -81,6 +107,14 @@ couple_margin_D = 1            # plane, "auto": this many D upstream of breakdow
 arc_kn_factor = 1.0            # arc: follow the factor x threshold contour (< 1: further into the continuum)
 arc_axis_deg = 3.0             # arc: rays this close to the axis take the value at this angle
 
+[convergence]                  # limits of the convergence check; optional, defaults shown
+inlet_drift = 0.001
+inlet_ripple = 0.005
+residual_share = 0.001
+nozzle_mass = 0.015
+exit_mass = 0.05
+residual_drop = 2.0            # orders of magnitude; warning only
+
 [breakdown]                    # options for the module; optional
 mass_fraction = 0.5            # breakdown_2d: share of the plane's mass flow allowed over the threshold
 ```
@@ -123,6 +157,7 @@ Copy `breakdown_gll.py` or `breakdown_2d.py`, change the calculation, and select
 | File | Contents |
 |---|---|
 | `handoff.py` | entry point: profile, plane or arc, inflow, report; `read_handoff` |
+| `convergence.py` | the convergence check |
 | `arc.py` | the arc: ray search (or, inside the nozzle, the core traced on radial lines), SU2 state per line, mass flows, `arc.csv` |
 | `breakdown_gll.py`, `breakdown_2d.py` | the breakdown modules |
 | `report.py` | `report.txt`, `report.png` |
