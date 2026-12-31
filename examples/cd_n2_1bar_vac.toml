@@ -25,10 +25,9 @@ species_file = "n2.species"
 plen_pres_pa = 100000
 plen_temp_K = 293.15
 back_pres_pa = 0.001
-wall_temp_K = 293.15
+wall_temp_K = 300.15          # all solid walls, SU2 and SPARTA (Bi et al.: 293.15)
 
 [su2]
-wall_temp_K = 300.15
 faceplate = "wall"
 first_cell_um = 2.0           # radial cell at the wall and the lip
 exit_cell_um = 10.0           # axial cell either side of the exit plane (default first_cell_um); 1 um ran

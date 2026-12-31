@@ -111,19 +111,18 @@ the lip (`first_cell_um`).
 | Marker | Condition | Value |
 |---|---|---|
 | `inlet` | total conditions | `plen_pres_pa`, `plen_temp_K` |
-| `wall` | isothermal no-slip | `wall_temp_K` |
-| `faceplate` | isothermal wall (or slip, `faceplate = "sym"`); with an inserted nozzle: exit face, outer wall, backplane | `wall_temp_K` |
+| `wall` | isothermal no-slip | `[gas] wall_temp_K` |
+| `faceplate` | isothermal wall (or slip, `faceplate = "sym"`); with an inserted nozzle: exit face, outer wall, backplane | `[gas] wall_temp_K` |
 | `axis` | symmetry | |
 | `outlet` | static pressure | `[gas] back_pres_pa` |
 
-The domain starts at rest at `back_pres_pa` and `wall_temp_K`. SU2 can't take a back pressure
+The domain starts at rest at `back_pres_pa` and `wall_temp_K` (both in `[gas]`). SU2 can't take a back pressure
 of 0; use the real chamber pressure.
 
 ## Case file: `[su2]`
 
 ```toml
 [su2]
-wall_temp_K = 300.15           # walls, and the initial temperature
 faceplate = "wall"             # "wall" or "sym"; optional
 iterations = 30000             # ITER (each run: SU2_ITER=)
 

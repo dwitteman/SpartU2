@@ -16,7 +16,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # allow `python su2/setup.py` as well as `-m su2.setup`
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lib.common import die, fmt, get, get_first, load_case, log
+from lib.common import die, fmt, get, get_first, load_case, log, wall_temp
 from su2 import mesh
 
 # Continuum gas properties, keyed by the species file stem (sparta/data/<key>.species/.vss).
@@ -97,7 +97,7 @@ def su2_config(case: dict, case_name: str) -> str:
     p0 = fmt(get(case, "gas", "plen_pres_pa"))
     T0 = fmt(get(case, "gas", "plen_temp_K"))
     pb = fmt(get_first(case, ("gas", "su2"), "back_pres_pa"))  # [gas] (shared with SPARTA), or [su2]
-    Tw = fmt(get(case, "su2", "wall_temp_K"))
+    Tw = fmt(wall_temp(case))  # [gas] (shared with SPARTA), or [su2]
     iters = get(case, "su2", "iterations")
 
     species = Path(get(case, "gas", "species_file")).stem

@@ -9,7 +9,7 @@ The DSMC domain starts at the coupling plane chosen by the handoff and fills the
 rest of the chamber. If the plane is inside the nozzle or capillary (x_c < 0), the
 domain includes the rest of it: the nozzle wall and the faceplate are written to
 nozzle.surf, read with `read_surf ... clip`, and are diffuse walls at
-[su2] wall_temp_K. Its grid is refined so that every cell is smaller than the
+[gas] wall_temp_K. Its grid is refined so that every cell is smaller than the
 local mean free path / cells_per_mfp, using the SU2 solution the handoff read.
 The handoff's inflow.sparta is copied in; in.sparta runs the coupled DSMC case,
 in.continue continues it from a restart file, in.grid only loads the grid.
@@ -26,7 +26,7 @@ if __package__ in (None, ""):  # allow `python sparta/setup.py` as well as `-m s
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from handoff.handoff import read_handoff
-from lib.common import die, get, load_case, log
+from lib.common import die, get, load_case, log, wall_temp
 from lib.su2_field import Su2Field
 from sparta import chamber as schamber
 from sparta import grid as sgrid
@@ -70,7 +70,7 @@ def setup(case_path, runs_dir="runs") -> Path:
         die(f"{vtu} or {inflow_file} is missing: rerun handoff/handoff.py")
 
     gas = load_gas(get(case, "gas", "species_file"))
-    T_wall = float(get(case, "su2", "wall_temp_K"))
+    T_wall = wall_temp(case)
     log(f"reading SU2 solution {vtu}")
     field = Su2Field(vtu)  # whole SU2 domain: the nozzle wall comes from its outline
 

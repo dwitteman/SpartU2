@@ -15,7 +15,7 @@ IO = dict(out_every=1000, avg_steps=500, restart_every=5000)
 
 
 def case(**sparta):
-    return {"su2": {"wall_temp_K": 293.15}, "sparta": sparta}
+    return {"gas": {"wall_temp_K": 293.15}, "sparta": sparta}
 
 
 def commands(text):

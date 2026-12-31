@@ -55,6 +55,15 @@ def get_first(case: dict, sections, key: str, default=_MISSING):
     return default
 
 
+def wall_temp(case: dict) -> float:
+    """Wall temperature [K], shared by SU2 and SPARTA: [gas] wall_temp_K. Older case files have it in
+    [su2], which still works; two different values stop the setup rather than one winning silently."""
+    new, old = (case.get(s, {}).get("wall_temp_K") for s in ("gas", "su2"))
+    if new is not None and old is not None and float(new) != float(old):
+        die(f"wall_temp_K is {new} in [gas] but {old} in [su2]: keep the one in [gas]")
+    return float(get_first(case, ("gas", "su2"), "wall_temp_K"))
+
+
 def fmt(x) -> str:
     """Compact number formatting for generated input files (like printf %.10g)."""
     return f"{x:.10g}" if isinstance(x, float) else str(x)

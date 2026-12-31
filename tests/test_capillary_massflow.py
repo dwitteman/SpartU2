@@ -18,6 +18,7 @@ import pytest
 from scipy.integrate import quad
 
 from lib import capillary as cap
+from lib.common import wall_temp
 
 ROOT = Path(__file__).resolve().parents[1]
 HE = cap.IdealGas.from_su2("he")
@@ -116,7 +117,7 @@ def _su2_run(name):
     x, mdot = cap.tube_massflows(Su2Field(d / "flow.vtu"), D / 2, np.linspace(-L, 0, 12))
     gas = cap.IdealGas.from_su2(Path(gs["species_file"]).stem)
     return dict(dir=d, D=D, L=L, p0=gs["plen_pres_pa"], T0=gs["plen_temp_K"],
-                Tw=case["su2"]["wall_temp_K"], gas=gas, x=x, mdot=mdot)
+                Tw=wall_temp(case), gas=gas, x=x, mdot=mdot)
 
 
 def _su2_log_massflows(run_dir):

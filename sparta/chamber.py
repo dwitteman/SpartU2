@@ -7,7 +7,7 @@
                settles where the pumped rate equals the jet's inflow. pump_pres_pa instead sets
                the fraction from that balance: f = N_in / (n cbar/4 A).
   "reservoir"  both faces stay open and inject still background gas at [gas] back_pres_pa (the
-               SU2 outlet pressure too) and background_temp_K (default [su2] wall_temp_K):
+               SU2 outlet pressure too) and background_temp_K (default [gas] wall_temp_K):
                an open boundary to an infinite reservoir, which holds the chamber at that
                pressure and composition. [gas] background_gas is a species file
                ("ar.species") or mole fractions ({ ar = 3, n2 = 1 }); default the beam gas.
@@ -20,7 +20,7 @@ its own mixture "beam" and the flow dumps get per-species columns.
 """
 import math
 
-from lib.common import die, get, get_first
+from lib.common import die, get, get_first, wall_temp
 from sparta.gas import DATA, KB, load_gas
 
 MODES = ("outflow", "pump", "reservoir")
@@ -72,7 +72,7 @@ def chamber_model(case, gas, mdot, box, x_open=None) -> dict:
     mode = get(case, "sparta", "chamber", "outflow")
     if mode not in MODES:
         die(f"sparta.chamber = {mode!r}: use one of {', '.join(MODES)}")
-    T_wall = float(get(case, "su2", "wall_temp_K"))
+    T_wall = wall_temp(case)
     ch = dict(mode=mode, beam=gas.species, bg=[], n_bg=0.0, boundary="o ao p", fill=None)
     if mode == "outflow":
         return ch
@@ -112,7 +112,7 @@ def chamber_model(case, gas, mdot, box, x_open=None) -> dict:
     T = float(get_first(case, ("sparta", "gas"), "background_temp_K", T_wall))
     if P <= 0 or T <= 0:
         die("the reservoir needs a positive chamber pressure ([gas] back_pres_pa) and temperature "
-            "([gas] background_temp_K, default [su2] wall_temp_K)")
+            "([gas] background_temp_K, default [gas] wall_temp_K)")
     comp = background_composition(get_first(case, ("sparta", "gas"), "background_gas", None), gas)
     total = sum(comp.values())
     bg = []

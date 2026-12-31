@@ -75,8 +75,8 @@ def test_su2_init_ramps_down_on_the_coarse_mesh(tmp_path):
     case = tmp_path / "c.toml"
     case.write_text('[case]\nname = "c"\n[geometry]\nnoz_type = "capillary"\nthroat_diam_mm = 0.4\n'
                     'throat_length_mm = 5\ndim = 2\nsymmetry = "axial"\nchamb_length_cm = 1\nchamb_height_cm = 0.5\n'
-                    '[gas]\nspecies_file = "d2.species"\nplen_pres_pa = 1e5\nplen_temp_K = 300\nback_pres_pa = 0.1\n'
-                    '[su2]\nwall_temp_K = 300\nfirst_cell_um = 1.0\nn_radial_tube = 8\nn_axial_tube = 40\n'
+                    '[gas]\nspecies_file = "d2.species"\nplen_pres_pa = 1e5\nplen_temp_K = 300\nwall_temp_K = 300\nback_pres_pa = 0.1\n'
+                    '[su2]\nfirst_cell_um = 1.0\nn_radial_tube = 8\nn_axial_tube = 40\n'
                     'n_axial_ext = 20\nn_radial_ext = 16\niterations = 10\n'
                     'init_coarsen = 2\ninit_back_pres_pa = [100, 1]\ninit_cfl_max = [20, 50]\ninit_iterations = 7\n')
     env = dict(CASE=str(case), RUNS=str(tmp_path / "runs"), PY=sys.executable, SU2_CFD=str(fake),
@@ -134,3 +134,15 @@ def test_solver_scheme_and_limiter_settings():
     for bad in (dict(solver="les"), dict(scheme="roe2"), dict(limiter="minmod"), dict(limiter_freeze_iter=-1)):
         with pytest.raises(SystemExit):
             cfg(**bad)
+
+
+def test_wall_temp_from_gas_section():
+    """[gas] wall_temp_K is shared by both codes; [su2] still works; a conflict stops the setup."""
+    from lib.common import wall_temp
+    assert wall_temp({"gas": {"wall_temp_K": 293.15}, "su2": {}}) == 293.15
+    assert wall_temp({"gas": {}, "su2": {"wall_temp_K": 300.15}}) == 300.15
+    assert wall_temp({"gas": {"wall_temp_K": 300}, "su2": {"wall_temp_K": 300.0}}) == 300
+    with pytest.raises(SystemExit, match="keep the one in"):
+        wall_temp({"gas": {"wall_temp_K": 293.15}, "su2": {"wall_temp_K": 300.15}})
+    with pytest.raises(SystemExit, match=r"missing \[gas\] wall_temp_K"):
+        wall_temp({"gas": {}, "su2": {}})

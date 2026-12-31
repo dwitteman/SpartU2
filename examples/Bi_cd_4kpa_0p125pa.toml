@@ -1,0 +1,101 @@
+# Example case: conical converging-diverging nozzle, nitrogen, into a chamber at .125 pa, viewing a 12x6cm region.
+# The nozzle dimensions are illustrative; replace them with the real nozzle.
+#   python su2/setup.py examples/cd_nozzle_d2.toml
+
+[case]
+name = "Bi_cd_4kpa_0p125pa"
+
+[geometry]
+noz_type = "cd_nozzle"
+throat_diam_mm = 0.5          # D_t; lengths "in D" elsewhere (e.g. x_couple_D) use this
+inlet_diam_mm = 4.0           # start of the converging cone (inlet boundary)
+exit_diam_mm = 9.14           # A_e/A_t = 16
+conv_half_angle_deg = 2.5
+div_half_angle_deg = 10
+throat_rc_D = 1.0             # radius of the arcs blending the cones into the throat, in D_t
+throat_length_mm = 1.5        # optional straight throat section
+
+dim = 2
+symmetry = "axial"
+chamb_length_cm = 12.0
+chamb_height_cm = 6.0
+
+[gas]
+species_file = "n2.species"
+plen_pres_pa = 4225
+plen_temp_K = 293.15
+back_pres_pa = 0.125
+wall_temp_K = 293.15
+
+[su2]
+faceplate = "wall"
+first_cell_um = 2.0           # radial cell at the wall and the lip
+exit_cell_um = 10.0           # axial cell either side of the exit plane (default first_cell_um); 1 um ran
+                              # up the faceplate as 1 um x 2 mm cells that froze at the initial state
+throat_cell_um = 10.0         # axial cell size at the throat (default R_t/20)
+n_radial_tube = 80            # cells from wall to axis inside the nozzle
+n_axial_conv = 150            # inlet -> throat, clustered at the throat
+n_axial_div = 200             # throat -> exit, split in two blocks clustered at each end
+n_axial_ext = 150             # exit plane -> outlet
+n_radial_ext = 150            # lip -> chamber radius
+# Coarsen the lip-line cell soon after the exit: 1 um cells stretched to mm lengths along the lip
+# line froze (a ridge, then a trough at the initial pressure) at 0.125 Pa back pressure.
+lip_relax_x = [0.02, 0.1, 0.3, 1.0]           # stations, fractions of the chamber length
+lip_relax_cell_um = [1.0, 10.0, 25.0, 50.0]  # radial cell at the lip line at each station
+iterations = 30000           # ITER per run (SU2_ITER= overrides); second order at CFL 1000 with the limiter frozen settles in ~10-15k (2026-12-14)
+
+solver = "navier_stokes"      # laminar NS (Re ~ 1000 in the capillary); or "euler", "sst" (k-omega), "sa"
+scheme = "ROE"                # convective scheme; HLLC passed Roe's second-order stall but left shocklets
+limiter = "VENKATAKRISHNAN"   # BARTH_JESPERSEN is scale-free (see su2/README.md, Solver)
+limiter_freeze_iter = 1000      # freeze the limiter after this many iterations of each run; unfrozen, the CFL sits at its 0.5 floor (2026-12-10)
+
+# su2_init ramp: from rest at the first pressure, then a restart at each lower one, ending at
+# [gas] back_pres_pa; first order on the init_coarsen mesh, CFL capped per step (cold start: low)
+init_coarsen = 4
+init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa (0.04)
+init_cfl_max = [20, 50, 100, 100, 100]             # per step; the last value repeats
+init_iterations = [20000, 20000, 20000, 20000, 40000]
+
+[handoff]
+# Bi et al. 2023: a plane just past the throat, where Kn <= 0.01 over half the section. Here:
+# the first plane where half the mass flow has Kn_GLL > 0.01, less 0.05 D (25 um) so the plane
+# is just inside the limit (x = -35.27 mm, ~0.2 mm past the straight throat; M ~ 1.55 on the
+# axis, ~80% of the mass flow supersonic). The default 1 D margin puts it back in the throat
+# (M ~ 1.03 on the axis, 11% supersonic). The arc (Kn_GLL = 0.05) crossed subsonically everywhere
+# and gave SPARTA 47% too much mass (docs/development_history.md, 2026-12-08).
+coupling = "plane"                 # "plane" (x_couple_D) or "arc": hand off along the Kn_GLL contour
+x_couple_D = "auto"                # plane: at the first breakdown plane, minus couple_margin_D
+couple_margin_D = 0.05             # throat diameters upstream of breakdown (default 1)
+breakdown_module = "handoff.breakdown_2d"   # Boyd's full Kn_GLL over each plane; default: axis only
+breakdown_thresh_kn = 0.01                  # Bi et al.
+# arc coupling instead:
+# coupling = "arc"
+# arc_kn_factor = 1.0              # arc on the Kn_GLL = factor x breakdown_thresh_kn contour (< 1: safer)
+# breakdown_thresh_kn = 0.05       # Boyd
+
+[breakdown]
+mass_fraction = 0.5                # share of each plane's mass flow allowed over the threshold (Bi et al.)
+
+
+[sparta]
+base_grid = [200, 100]
+cells_per_mfp = 3
+ppc_target = 80
+hold_steps = 800000           # transient hold (~ one box transit) before averaging; then the grid adapts to the particles
+adapt_steps = 50000           # adaptation phase after the hold, in adapt_cycles blocks, each ending in adapt_grid
+adapt_cycles = 5              # 5 x 4000 steps; the particle count is averaged over the last adapt_window (1000)
+run_steps = 2000000             # averaged run after the hold
+sample_every = 10              # sampling step interval to allow particles to transit cell 
+output_every = 20000          # flow dump interval; must divide hold_steps and run_steps            
+average_steps = 20000
+restart_every = 50000         # restart file interval
+image_every = 0           # image.<step>.ppm of log10 density during the hold (25 pictures)
+fnum = "auto"
+timestep_s = "auto"
+
+# chamber pressure (sparta/README.md, "Chamber pressure and background gas"):
+chamber = "pump"                 # Bi et al.: diffuse chamber walls that remove a share of the hits
+pump_pres_pa = 0.125             #   target pressure (sets the share from the SU2 mass flow), or pump_fraction = 0.12
+# chamber = "reservoir"          # or: hold the chamber at a set background pressure and gas
+ #background_pres_pa = 0.125
+ #background_gas = { n2 = 1.0 }  #   default: the beam gas (tracked separately as N2bg)

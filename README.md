@@ -164,9 +164,10 @@ chamb_height_cm = 5            # chamber radius
 species_file = "d2.species"    # gas for both codes: "he", "ar", "d2" or "n2"
 plen_pres_pa = 1.0e5           # plenum (inlet total) pressure
 plen_temp_K = 300.15           # plenum (inlet total) temperature
+wall_temp_K = 300.15           # all solid walls, both codes; also SU2's initial temperature
 back_pres_pa = 0.04            # chamber pressure: SU2 outlet and SPARTA reservoir
 # background_gas = "ar.species"  # SPARTA chamber gas (chamber = "reservoir"); default the beam gas
-# background_temp_K = 300.15   # default [su2] wall_temp_K
+# background_temp_K = 300.15   # default [gas] wall_temp_K
 ```
 
 | Example | Case |

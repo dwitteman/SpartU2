@@ -24,10 +24,10 @@ chamb_height_cm = 2.5
 species_file = "d2.species"
 plen_pres_pa = 1.0e5
 plen_temp_K = 300.15
+wall_temp_K = 300.15          # all solid walls, SU2 and SPARTA
 back_pres_pa = 0.1           # chamber pressure: SU2 outlet, and SPARTA's pump target or reservoir
 
 [su2]
-wall_temp_K = 300.15
 faceplate = "wall"
 first_cell_um = 1.0           # cell size at the wall, exit plane and lip
 throat_cell_um = 10.0         # axial cell size at the throat (default R_t/20)

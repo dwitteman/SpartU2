@@ -78,6 +78,13 @@ ParaView views, figures) and this file's 2026-12-11 entry.
 
 ## Log
 
+### 2026-12-30: wall_temp_K moved to [gas]
+
+- `wall_temp_K` now lives in `[gas]`, since SU2 and SPARTA share it (`lib/common.py`, `wall_temp`).
+  Before, only `[su2] wall_temp_K` was read, so the 293.15 K in `[gas]` of the two N₂ Bi et al. cases
+  was ignored and they ran at 300.15 K. `[su2]` still works for older case files; different values in
+  the two sections stop the setup. All case files were moved with the value they really used.
+
 ### 2026-12-30: arc inside an inserted capillary (0.1 bar)
 
 - `sparta_setup` stopped on `examples/ASDEX_cap_0p1_bar.toml`: the arc runs from −0.040 mm on the

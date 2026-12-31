@@ -152,7 +152,7 @@ get per-species columns.
 | inflow | `xlo`: `fix emit/face/file` from `inflow.sparta` | arc lines: `fix emit/surf … custom` from `body.surf` |
 | walls | the nozzle wall and faceplate, if x_c < 0 (`nozzle.surf`) | nozzle, exit face, outer wall, backplane (`body.surf`); particles reaching the arc are removed |
 
-`ylo` is the axis; walls are diffuse at `[su2] wall_temp_K`.
+`ylo` is the axis; walls are diffuse at `[gas] wall_temp_K`.
 
 **Arc ending inside the nozzle or capillary** (low plenum pressure): the bore wall from the arc's end
 to the lip is a diffuse wall in `body.surf`, with a flat faceplate or an inserted body
@@ -217,7 +217,7 @@ restart_every = 50000          # default run_steps
 chamber = "reservoir"          # "outflow", "pump" or "reservoir" (see above)
 # pump_fraction = 0.12         # pump: share of wall hits removed, or instead
 # pump_pres_pa = 0.125         #   the target chamber pressure
-# pump_temp_K = 293.15         # pump: wall temperature; default [su2] wall_temp_K
+# pump_temp_K = 293.15         # pump: wall temperature; default [gas] wall_temp_K
 # fill = true                  # pump/reservoir: start filled
 ```
 
