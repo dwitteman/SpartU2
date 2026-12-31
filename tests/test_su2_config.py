@@ -58,6 +58,30 @@ def test_init_plan_defaults_and_keys():
             init_plan({"gas": {"back_pres_pa": 0.04}, "su2": bad})
 
 
+def test_refine_plan_defaults_and_keys():
+    from su2.setup import refine_plan
+
+    assert refine_plan({"su2": {}}) == (100, 30000, 1000, 15000)
+    assert refine_plan({"su2": dict(first_order_cfl_max=80, first_order_iterations=50000, second_order_cfl_max=50,
+                                    second_order_iterations=100000)}) == (80, 50000, 50, 100000)
+    for bad in (dict(second_order_cfl_max=0), dict(first_order_cfl_max="100"), dict(second_order_iterations=-1)):
+        with pytest.raises(SystemExit):
+            refine_plan({"su2": bad})
+
+
+def test_su2_cfg_gets_the_second_order_settings():
+    def cfg(**su2):
+        c = case(4225)
+        c["su2"] = su2
+        d = dict(re.findall(r"^([A-Z_0-9]+)= (.+)$", su2_config(c, "x.toml"), re.M))
+        return d["ITER"], float(d["CFL_ADAPT_PARAM"].split(",")[3].strip(" )"))
+
+    assert cfg() == ("15000", 1000)
+    assert cfg(second_order_iterations=100000, second_order_cfl_max=50) == ("100000", 50)
+    assert cfg(iterations=25000) == ("25000", 1000)  # older case files
+    assert cfg(iterations=25000, second_order_iterations=7) == ("7", 1000)
+
+
 def test_su2_init_ramps_down_on_the_coarse_mesh(tmp_path):
     """run_case.sh su2_init with a stand-in SU2_CFD that reads stdin (as mpirun can) and records
     each run's settings: every step runs, first from rest, then restarts, each archived."""
@@ -115,6 +139,7 @@ def test_su2_init_ramps_down_on_the_coarse_mesh(tmp_path):
 def test_solver_scheme_and_limiter_settings():
     def cfg(**su2):
         c = case(4225)
+        c["su2"].pop("second_order_cfl_max", None)
         c["su2"].update(su2)
         return dict(re.findall(r"^([A-Z_0-9]+)= (.+)$", su2_config(c, "x.toml"), re.M))
 

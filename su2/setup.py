@@ -98,7 +98,9 @@ def su2_config(case: dict, case_name: str) -> str:
     T0 = fmt(get(case, "gas", "plen_temp_K"))
     pb = fmt(get_first(case, ("gas", "su2"), "back_pres_pa"))  # [gas] (shared with SPARTA), or [su2]
     Tw = fmt(wall_temp(case))  # [gas] (shared with SPARTA), or [su2]
-    iters = get(case, "su2", "iterations")
+    _, _, cfl_max, iters = refine_plan(case)
+    if "second_order_iterations" not in case["su2"]:
+        iters = get(case, "su2", "iterations", iters)  # case files from before 2026-12-31
 
     species = Path(get(case, "gas", "species_file")).stem
     if species not in GASES:
@@ -180,7 +182,7 @@ LIMITER_ITER= {num['freeze']}
 TIME_DISCRE_FLOW= EULER_IMPLICIT
 CFL_NUMBER= 1.0
 CFL_ADAPT= YES
-CFL_ADAPT_PARAM= ( 0.5, 1.2, 0.5, 1000.0 )
+CFL_ADAPT_PARAM= ( 0.5, 1.2, 0.5, {cfl_max} )
 LINEAR_SOLVER= FGMRES
 LINEAR_SOLVER_PREC= ILU
 LINEAR_SOLVER_ERROR= 1E-4
@@ -265,6 +267,27 @@ def init_plan(case: dict):
     return coarsen, [(p, float(c), int(n)) for p, c, n in zip(ps, cfl, its)]
 
 
+def refine_plan(case: dict):
+    """The [su2] full-mesh solver settings: (first-order CFL cap, first-order iterations,
+    second-order CFL cap, second-order iterations). run_hpc.sh passes them to its two su2_refine
+    jobs; su2.cfg (written as second order) gets the second-order pair.
+
+    Keys (all optional):
+      first_order_cfl_max = 100         first order, from the coarse solution
+      first_order_iterations = 30000
+      second_order_cfl_max = 1000       second order; lower it if SU2 diverges (1 bar N2, SST: 50)
+      second_order_iterations = 15000   a lower CFL cap needs more
+    """
+    out = []
+    for key, default in (("first_order_cfl_max", 100), ("first_order_iterations", 30000),
+                         ("second_order_cfl_max", 1000), ("second_order_iterations", 15000)):
+        v = get(case, "su2", key, default)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+            die(f"su2.{key} must be a positive number: got {v!r}")
+        out.append(int(v) if key.endswith("iterations") else float(v))
+    return tuple(out)
+
+
 def run_dir_name(coarsen: int = 1) -> str:
     """SU2 run directory name under runs/<case name>/: su2, or su2_coarse<N>."""
     return "su2" if coarsen == 1 else f"su2_coarse{coarsen}"
@@ -303,12 +326,17 @@ def main(argv=None):
                     help="build an N-times coarser mesh in su2_coarse<N>/ (default: 1, the full mesh)")
     ap.add_argument("--init-plan", action="store_true",
                     help="print the su2_init ramp (coarsening, then 'pressure cfl_max iterations' per step) and exit")
+    ap.add_argument("--refine-plan", action="store_true",
+                    help="print the full-mesh settings, 'cfl_max iterations' for first then second order, and exit")
     args = ap.parse_args(argv)
     if args.init_plan:
         coarsen, steps = init_plan(load_case(args.case))
         print(coarsen)
         for p, c, n in steps:
             print(f"{p:g} {c:g} {n}")
+        return
+    if args.refine_plan:
+        print("{:g} {} {:g} {}".format(*refine_plan(load_case(args.case))))
         return
     setup(args.case, args.runs, args.coarsen)
 

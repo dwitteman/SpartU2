@@ -124,7 +124,6 @@ of 0; use the real chamber pressure.
 ```toml
 [su2]
 faceplate = "wall"             # "wall" or "sym"; optional
-iterations = 30000             # ITER (each run: SU2_ITER=)
 
 # mesh
 first_cell_um = 1.0            # first cell at the walls, the exit plane and the lip
@@ -153,6 +152,13 @@ init_coarsen = 4
 init_back_pres_pa = [1000, 100, 10, 1]   # then [gas] back_pres_pa; default the decades from 1000 Pa
 init_cfl_max = [20, 50, 100]             # per step, the last value repeats; or one number
 init_iterations = 20000                  # per step, or a list
+
+# full mesh solver settings (all optional): run_hpc.sh su2_refine uses all four; su2.cfg gets the
+# second-order pair, which run_case.sh keeps unless given CFL_MAX= and SU2_ITER=
+first_order_cfl_max = 100
+first_order_iterations = 30000
+second_order_cfl_max = 1000              # lower it if second order diverges (1 bar N2 nozzle, SST: 50)
+second_order_iterations = 15000          # a lower CFL cap needs more (older case files: iterations)
 ```
 
 - **Back pressure** is `[gas] back_pres_pa` (older case files: `[su2]`).

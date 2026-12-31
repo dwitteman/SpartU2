@@ -15,8 +15,10 @@
 set -euo pipefail
 
 # ==== settings ===============================================================================
-FIRST_ORDER=(MUSCL=NO CFL_MAX=100 SU2_ITER=30000)                       # su2_refine, first job
-SECOND_ORDER=(MUSCL=YES LIMITER_ITER=1000 CFL_MAX=1000 SU2_ITER=15000)  # su2_refine, second job
+# The CFL caps and iterations come from the case file: [su2] first_order_cfl_max,
+# first_order_iterations, second_order_cfl_max and second_order_iterations
+FIRST_ORDER=(MUSCL=NO)                           # su2_refine, first job
+SECOND_ORDER=(MUSCL=YES LIMITER_ITER=1000)       # su2_refine, second job
 # extra qsub options, e.g. (-l walltime=06:00:00); empty: QSUB_OPTS in hpc_remote.sh
 SU2_QSUB=()
 SPARTA_QSUB=()
@@ -43,6 +45,10 @@ coarsen=$("$PY" su2/setup.py "$CASE" --init-plan | head -1)     # [su2] init_coa
 if [[ " ${stages[*]} " == *" su2_refine "* && $coarsen == 1 ]]; then
     die "[su2] init_coarsen is 1 in $CASE: there is no coarse solution to refine"
 fi
+plan=$("$PY" su2/setup.py "$CASE" --refine-plan)     # e.g. "100 30000 1000 15000"
+read -r cfl1 iter1 cfl2 iter2 <<< "$plan"
+FIRST_ORDER+=(CFL_MAX="$cfl1" SU2_ITER="$iter1")
+SECOND_ORDER+=(CFL_MAX="$cfl2" SU2_ITER="$iter2")
 echo "case $name ($CASE): ${stages[*]}"
 
 # submit "RUN_CASE_STAGES" [VAR=value ...] -- [qsub options]: held until the previous job succeeds

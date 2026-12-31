@@ -29,7 +29,11 @@ n_radial_tube = 40        # cells across tube radius, clustered to wall
 n_axial_tube = 400        # cells along tube, clustered at exit
 n_axial_ext = 150         # cells downstream of exit, clustered at exit
 n_radial_ext = 100         # cells from lip to outer radius, clustered at lip
-iterations = 150000
+# full mesh solver settings
+first_order_cfl_max = 100
+first_order_iterations = 30000
+second_order_cfl_max = 1000
+second_order_iterations = 150000
 nprocs = 18
 
 [sparta]

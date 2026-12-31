@@ -36,7 +36,6 @@ n_axial_conv = 120            # inlet -> throat, clustered at the throat
 n_axial_div = 200             # throat -> exit, split in two blocks clustered at each end
 n_axial_ext = 300             # exit plane -> outlet
 n_radial_ext = 200            # lip -> chamber radius
-iterations = 25000
 
 # solver and numerics (su2/README.md); the CLI settings SCHEME= LIMITER= override per run
 solver = "navier_stokes"      # laminar NS; or "euler", "sst" (k-omega), "sa"
@@ -48,6 +47,12 @@ init_coarsen = 4
 init_back_pres_pa = [1000, 100, 10, 1]             # then back_pres_pa
 init_cfl_max = [20, 50, 100]                       # per step; the last value repeats
 init_iterations = 20000                            # per step, or a list
+
+# full mesh solver settings
+first_order_cfl_max = 100
+first_order_iterations = 50000
+second_order_cfl_max = 50             # not run yet: 1000 diverged in the 1 bar SST nozzle, 50 held (2026-12-31)
+second_order_iterations = 100000
 
 [handoff]
 coupling = "plane"            # "plane" (x_couple_D) or "arc" (the Kn_GLL contour, for breakdown outside the nozzle)

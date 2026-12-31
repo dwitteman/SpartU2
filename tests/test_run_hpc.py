@@ -1,5 +1,6 @@
 """run_hpc.sh: the jobs it submits, with ssh and rsync replaced by stand-ins (nothing is sent)."""
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -54,3 +55,22 @@ def test_mistakes_submit_nothing(tmp_path):
 def test_a_failed_submit_stops_the_chain(tmp_path):
     code, out, jobs = run_hpc(tmp_path, CASE, "all", qsub_ok=False)
     assert code != 0 and len(jobs) == 1, out
+
+
+def test_cfl_caps_come_from_the_case_file(tmp_path):
+    def settings(case):
+        code, out, jobs = run_hpc(tmp_path, case, "su2_refine")
+        assert code == 0 and len(jobs) == 2, out
+        return [l.split("=", 1)[1] for l in out.splitlines() if l.startswith(("export CFL_MAX=", "export SU2_ITER="))]
+
+    assert settings(CASE) == ["100", "30000", "1000", "15000"]
+    text = (ROOT / CASE).read_text()
+    mine = tmp_path / "mine.toml"
+    new = dict(first_order_cfl_max=90, first_order_iterations=40000, second_order_cfl_max=50, second_order_iterations=90000)
+    for key, v in new.items():
+        text = re.sub(rf"^{key} = .*$", f"{key} = {v}", text, flags=re.M)
+    mine.write_text(text)
+    assert settings(str(mine)) == ["90", "40000", "50", "90000"]
+    mine.write_text(text.replace("second_order_cfl_max = 50", "second_order_cfl_max = 0"))
+    code, out, jobs = run_hpc(tmp_path, str(mine), "su2_refine")
+    assert code != 0 and not jobs and "second_order_cfl_max" in out

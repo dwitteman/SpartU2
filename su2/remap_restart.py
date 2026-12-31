@@ -85,6 +85,10 @@ def _locate(P, tree, pts, k):
     j = np.argmax(hit, axis=1)
     rows = np.arange(len(pts))
     w = np.column_stack([l0[rows, j], l1[rows, j], l2[rows, j]])
+    # a point on a cell edge can get a weight of about -eps: on a wall, where the turbulent kinetic
+    # energy is 0, that made it slightly negative and SST stopped with NaN on the first iteration
+    w = np.maximum(w, 0.0)
+    w /= w.sum(axis=1, keepdims=True)
     return hit.any(axis=1), cand[rows, j], w
 
 

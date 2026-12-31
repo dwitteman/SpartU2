@@ -101,9 +101,9 @@ order given, and the script stops at the first one that fails.
 | `COARSEN` | `su2_setup`, `su2*` | use an N× coarser mesh in `su2_coarse<N>/` | `1` (full mesh in `su2/`) |
 | `FROM` | `su2_refine` | start from `su2_coarse<FROM>/restart_flow.dat` | required for `su2_refine` |
 | `MESH` | `su2_init` | `keep`: use the mesh already in `su2_coarse<N>/` and skip meshing | mesh with gmsh |
-| `SU2_ITER` | `su2`, `su2_restart`, `su2_refine` | SU2 iterations (`ITER`) | the value in `su2.cfg` |
+| `SU2_ITER` | `su2`, `su2_restart`, `su2_refine` | SU2 iterations (`ITER`) | the value in `su2.cfg` (`[su2] second_order_iterations` from setup) |
 | `BACK_PRES` | `su2`, `su2_restart` | outlet back pressure [Pa] | the value in `su2.cfg` |
-| `CFL_MAX` | `su2`, `su2_restart`, `su2_refine` | adaptive CFL cap | the value in `su2.cfg` (1000 from setup) |
+| `CFL_MAX` | `su2`, `su2_restart`, `su2_refine` | adaptive CFL cap | the value in `su2.cfg` (`[su2] second_order_cfl_max` from setup) |
 | `MUSCL` | `su2*` | `YES` = second order, `NO` = first order | the value in `su2.cfg` (`YES` from setup) |
 | `SCHEME` | `su2*`, `su2_init` | convective scheme (`ROE`, `HLLC`, `SLAU2`, …) | the value in `su2.cfg` |
 | `LIMITER` | `su2*` | slope limiter (`VENKATAKRISHNAN`, `BARTH_JESPERSEN`, …) | the value in `su2.cfg` |
@@ -262,6 +262,7 @@ paraview runs/<name>/sparta/paraview/flow.pvd
 # Mesh and su2.cfg (stage su2_setup); case defaults to config.toml
 python su2/setup.py CASE [--runs RUNS] [--coarsen N]
 python su2/setup.py CASE --init-plan             # print: coarsening, then "pressure cfl_max iterations" per step
+python su2/setup.py CASE --refine-plan           # print: "cfl_max iterations" for first, then second order (full mesh)
 
 # Mesh only, without su2.cfg
 python su2/mesh.py CASE                          # -> runs/<name>/mesh/: mesh.geo, mesh.su2, mesh_quality.txt
@@ -581,7 +582,8 @@ bash hpc.sh submit $CASE su2_restart SU2_ITER=100000 -- -l select=1:ncpus=16:mpi
 
 #### Chaining jobs
 
-`run_hpc.sh` chains the standard stages for you (`bash run_hpc.sh $CASE su2_init su2_refine`). For
+`run_hpc.sh` chains the standard stages for you (`bash run_hpc.sh $CASE su2_init su2_refine`), with the
+full-mesh CFL caps and iterations from the case file (`[su2] first_order_*`, `second_order_*`). For
 anything else, `hpc.sh` doesn't chain jobs, so jobs submitted one after another can run at the same time. Two
 jobs on one folder at once overwrite each other's results. Either wait until `bash hpc.sh status`
 no longer lists the first job, or make PBS hold the next job until the first one ends.

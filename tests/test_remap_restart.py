@@ -82,3 +82,18 @@ def test_remap_does_not_reach_across_a_solid(tmp_path):
     _, out = rr.read_restart(tmp_path / "new.dat")
     above = out[:, 1] >= 1.0
     assert np.all(out[above, 2] == pytest.approx(1e-6)) and np.all(out[~above, 2] == pytest.approx(1.0))
+
+
+def test_no_negative_values_on_a_sloping_wall():
+    """Points on a wall (round-off puts some just outside the cells) must not get negative values:
+    the turbulent kinetic energy is 0 there, and SST stops with NaN on a negative one."""
+    wall = lambda x: 0.25e-3 + np.tan(np.radians(2.5)) * x
+    x = np.linspace(0, 2e-3, 9)
+    xy = np.concatenate([np.column_stack([x, f * wall(x)]) for f in (0.9, 1.0)])
+    quads = np.array([[i, i + 1, i + 10, i + 9] for i in range(8)])
+    k = np.concatenate([np.full(9, 140.0), np.zeros(9)])[:, None]    # inner row, wall row
+    xp = np.linspace(0, 2e-3, 500)
+    r = wall(xp) * (1 + 5e-11 * np.where(np.arange(500) % 2, 1, -1))  # within the 1e-9 tolerance
+    out, _ = rr.interpolate_in_cells(xy, quads, k, np.column_stack([xp, r]))
+    assert out.min() >= 0
+    assert out.max() < 1e-5
