@@ -236,7 +236,7 @@ def setup(case_path, runs_dir="runs") -> Path:
         f"grid: {len(g.level)} cells over {g.nlevels} levels "
         f"({', '.join(f'L{i+1}:{c}' for i, c in enumerate(per_level))})",
         f"  cell size {np.min(dx)*1e6:.3g} um (finest) to {np.max(dx)*1e6:.3g} um (base)",
-        f"  mean free path in domain {d["lam"].min()*1e6:.3g} um to {d["lam"][gas_cell].max()*1e3:.3g} mm",
+        f"  mean free path in domain {d['lam'].min()*1e6:.3g} um to {d['lam'][gas_cell].max()*1e3:.3g} mm",
         f"fnum     {fnum:.3g}" + ("" if fnum == fnum_rec else f"  (recommended {fnum_rec:.3g})")
         + (f"  [raised from {fnum_ppc:.3g} to keep <= {max_particles:.3g} particles]"
            if fnum_mem > fnum_ppc else ""),
